@@ -1,3 +1,5 @@
+import type { StateVisitor } from './state.ts';
+
 /** Bits of a pad state, in the order the console reads them. */
 export const Button = {
   A: 0x01,
@@ -28,6 +30,12 @@ export class Controllers {
     const bit = this.shift[port] & 1;
     this.shift[port] = (this.shift[port] >> 1) | 0x80;
     return bit;
+  }
+
+  visitState(state: StateVisitor): void {
+    state.bytes(this.pads);
+    state.bytes(this.shift);
+    this.strobe = state.flag(this.strobe);
   }
 
   private latch(): void {

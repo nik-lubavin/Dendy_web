@@ -59,15 +59,20 @@ export class Mixer {
     return this.frameStart + this.cycles * this.samplesPerCycle;
   }
 
-  /** Sets what the channels put out from now on. */
-  mix(pulses: number, triangle: number, noise: number, dmc: number): void {
-    // The chip has two converters, and neither is linear: louder channels dampen the others.
-    const others = triangle / 8227 + noise / 12241 + dmc / 22638;
-    const level = (95.88 * pulses) / (8128 + 100 * pulses) + (159.79 * others) / (1 + 100 * others);
+  /** Sets what the channels put out from now on: see `mix`. */
+  setLevel(level: number): void {
     if (level === this.level) return;
     // The first level is not a change: it would be heard as a thump.
     if (this.level >= 0) this.addStep(level - this.level);
     this.level = level;
+  }
+
+  /**
+   * Accepts a change of level without making it heard. A jump that no channel made would sound like a click,
+   * while a constant shift is inaudible, and the high-pass filter removes it within milliseconds.
+   */
+  shiftLevel(change: number): void {
+    if (this.level >= 0) this.level += change;
   }
 
   advance(cycles: number): void {
@@ -99,6 +104,12 @@ export class Mixer {
     const phase = Math.round((position - start) * PHASES) * WIDTH;
     for (let i = 0; i < WIDTH; i++) changes[start + i] += change * KERNEL[phase + i];
   }
+}
+
+/** Adds up the channels. The chip has two converters, and neither is linear: louder channels dampen the others. */
+export function mix(pulses: number, triangle: number, noise: number, dmc: number): number {
+  const others = triangle / 8227 + noise / 12241 + dmc / 22638;
+  return (95.88 * pulses) / (8128 + 100 * pulses) + (159.79 * others) / (1 + 100 * others);
 }
 
 /** The slope of a smooth step, averaged over each sample. Shifted by a fraction of a sample from row to row. */

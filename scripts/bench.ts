@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Button } from '../src/core/controllers.ts';
-import { Nes } from '../src/core/nes.ts';
+import { type FrameOptions, Nes } from '../src/core/nes.ts';
 import { extractRom } from '../src/web/rom-file.ts';
 
 /** Measures how long one frame takes. Usage: npm run bench [-- path/to/game.zip] */
@@ -23,14 +23,25 @@ function input(frame: number): number {
   return Button.Right | (frame & 4 ? Button.B : 0) | (frame % 50 < 12 ? Button.A : 0);
 }
 
-function measure(visible: boolean): { average: number; worst: number } {
+interface Timing {
+  average: number;
+  worst: number;
+}
+
+const VISIBLE = { video: true, audio: true };
+const HIDDEN = { video: false, audio: false };
+
+function measureFrame(options: FrameOptions): Timing {
   const nes = new Nes(rom);
-  const options = { video: visible, audio: visible };
   for (let frame = 0; frame < WARM_UP_FRAMES; frame++) nes.runFrame(input(frame), 0, options);
+  return time((frame) => nes.runFrame(input(frame), 0, options));
+}
+
+function time(run: (frame: number) => void): Timing {
   const times: number[] = [];
-  for (let frame = 0; frame < MEASURED_FRAMES; frame++) {
+  for (let frame = WARM_UP_FRAMES; frame < WARM_UP_FRAMES + MEASURED_FRAMES; frame++) {
     const start = performance.now();
-    nes.runFrame(input(WARM_UP_FRAMES + frame), 0, options);
+    run(frame);
     times.push(performance.now() - start);
   }
   times.sort((a, b) => a - b);
@@ -41,19 +52,33 @@ function measure(visible: boolean): { average: number; worst: number } {
   };
 }
 
-function best(visible: boolean): { average: number; worst: number } {
-  const rounds = Array.from({ length: ROUNDS }, () => measure(visible));
-  return rounds.reduce((a, b) => (a.average < b.average ? a : b));
+/** The same frames, but each one goes back as far as possible first. */
+function measureRollback(): Timing {
+  const nes = new Nes(rom);
+  const states = Array.from({ length: ROLLBACK_FRAMES + 1 }, () => new Uint8Array(nes.stateSize));
+  const save = (frame: number) => nes.saveState(states[frame % states.length]);
+  for (let frame = 0; frame < WARM_UP_FRAMES; frame++) {
+    save(frame);
+    nes.runFrame(input(frame), 0, HIDDEN);
+  }
+  return time((frame) => {
+    const from = frame - ROLLBACK_FRAMES;
+    nes.loadState(states[from % states.length]);
+    for (let past = from; past < frame; past++) {
+      save(past);
+      nes.runFrame(input(past), 0, HIDDEN);
+    }
+    save(frame);
+    nes.runFrame(input(frame), 0, VISIBLE);
+  });
 }
 
-const drawn = best(true);
-const hidden = best(false);
-const report = (label: string, average: number, worst: number) =>
-  console.log(`${label.padEnd(20)} ${average.toFixed(2)} ms average, ${worst.toFixed(2)} ms at the 99th percentile`);
-report('drawn frame', drawn.average, drawn.worst);
-report('hidden frame', hidden.average, hidden.worst);
-report(
-  `rollback by ${ROLLBACK_FRAMES}`,
-  hidden.average * ROLLBACK_FRAMES + drawn.average,
-  hidden.worst * ROLLBACK_FRAMES + drawn.worst,
-);
+function best(measure: () => Timing): Timing {
+  const rounds = Array.from({ length: ROUNDS }, measure);
+  return rounds.reduce((a, b) => (a.average < b.average ? a : b));
+}
+const report = (label: string, { average, worst }: Timing) =>
+  console.log(`${label.padEnd(14)} ${average.toFixed(2)} ms average, ${worst.toFixed(2)} ms at the 99th percentile`);
+report('drawn frame', best(() => measureFrame(VISIBLE)));
+report('hidden frame', best(() => measureFrame(HIDDEN)));
+report(`rollback by ${ROLLBACK_FRAMES}`, best(measureRollback));

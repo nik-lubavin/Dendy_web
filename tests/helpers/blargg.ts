@@ -9,12 +9,15 @@ export interface Verdict {
   details: string;
 }
 
-/** Newer ROMs report through $6000: a status byte, a signature, then text. */
-export function runWithStatusByte(file: Uint8Array): Verdict {
+/** Newer ROMs report through $6000: a status byte, a signature, then text. `afterFrame` may interfere. */
+export function runWithStatusByte(file: Uint8Array, afterFrame?: (nes: Nes) => void): Verdict {
   const nes = new Nes(file);
   const peek = (addr: number) => nes.mapper.cpuRead(addr, 0);
   const started = () => peek(0x6001) === 0xde && peek(0x6002) === 0xb0 && peek(0x6003) === 0x61;
-  runUntil(nes, () => started() && peek(0x6000) !== RUNNING);
+  runUntil(nes, () => {
+    afterFrame?.(nes);
+    return started() && peek(0x6000) !== RUNNING;
+  });
 
   let text = '';
   for (let addr = 0x6004; peek(addr) !== 0; addr++) text += String.fromCharCode(peek(addr));

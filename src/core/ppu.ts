@@ -1,5 +1,6 @@
 import type { Mapper } from './mapper.ts';
 import type { Timing } from './region.ts';
+import type { StateVisitor } from './state.ts';
 
 export const SCREEN_WIDTH = 256;
 export const SCREEN_HEIGHT = 240;
@@ -158,6 +159,36 @@ export class Ppu {
     this.scheduleEvent();
   }
 
+  /**
+   * Only between frames and after `catchUp`: at that point nothing is left of the last line and its sprites.
+   */
+  visitState(state: StateVisitor): void {
+    state.bytes(this.vram);
+    state.bytes(this.palette);
+    state.bytes(this.oam);
+    state.ints(this.tiles);
+    this.line = state.int(this.line);
+    this.dot = state.int(this.dot);
+    this.dotsToEvent = state.int(this.dotsToEvent);
+    this.ctrl = state.int(this.ctrl);
+    this.mask = state.int(this.mask);
+    this.status = state.int(this.status);
+    this.oamAddr = state.int(this.oamAddr);
+    this.latch = state.int(this.latch);
+    this.readBuffer = state.int(this.readBuffer);
+    this.v = state.int(this.v);
+    this.t = state.int(this.t);
+    this.fineX = state.int(this.fineX);
+    this.fetchedName = state.int(this.fetchedName);
+    this.fetchedAttribute = state.int(this.fetchedAttribute);
+    this.fetchedLow = state.int(this.fetchedLow);
+    this.nmiLine = state.flag(this.nmiLine);
+    this.suppressVblank = state.flag(this.suppressVblank);
+    this.oddFrame = state.flag(this.oddFrame);
+    this.secondWrite = state.flag(this.secondWrite);
+    this.applyMask();
+  }
+
   private get position(): number {
     return this.line * DOTS_PER_LINE + this.dot;
   }
@@ -260,8 +291,7 @@ export class Ppu {
         break;
       case 1:
         this.mask = value;
-        this.rendering = (value & (MASK_BACKGROUND | MASK_SPRITES)) !== 0;
-        for (let entry = 0; entry < 0x20; entry++) this.updatePixel(entry);
+        this.applyMask();
         break;
       case 3:
         this.oamAddr = value;
@@ -292,6 +322,12 @@ export class Ppu {
         this.advanceAddress();
         break;
     }
+  }
+
+  /** Updates what is derived from the mask and the palette. */
+  private applyMask(): void {
+    this.rendering = (this.mask & (MASK_BACKGROUND | MASK_SPRITES)) !== 0;
+    for (let entry = 0; entry < 0x20; entry++) this.updatePixel(entry);
   }
 
   private readStatus(): number {

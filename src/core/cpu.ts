@@ -1,3 +1,5 @@
+import type { StateVisitor } from './state.ts';
+
 /**
  * Everything around the CPU.
  *
@@ -149,6 +151,30 @@ export class Cpu {
   /** Makes `run` return after the current instruction. */
   stop(): void {
     this.stopping = true;
+  }
+
+  /** Only between instructions. */
+  visitState(state: StateVisitor): void {
+    this.a = state.int(this.a);
+    this.x = state.int(this.x);
+    this.y = state.int(this.y);
+    this.sp = state.int(this.sp);
+    this.pc = state.int(this.pc);
+    this.p = state.int(this.p);
+    this.openBus = state.int(this.openBus);
+    this.cyclesLeft = state.int(this.cyclesLeft);
+    this.countdown = state.int(this.countdown);
+    this.cyclesBefore = state.int(this.cyclesBefore);
+    this.dmaPage = state.int(this.dmaPage);
+    this.sampleWait = state.int(this.sampleWait);
+    this.nmiCycle = state.int(this.nmiCycle);
+    this.irqCycle = state.int(this.irqCycle);
+    this.flagsForIrq = state.int(this.flagsForIrq);
+    this.jammed = state.flag(this.jammed);
+    this.attention = state.flag(this.attention);
+    this.nmiLine = state.flag(this.nmiLine);
+    this.nmiPending = state.flag(this.nmiPending);
+    this.irqLine = state.flag(this.irqLine);
   }
 
   // --- Time and interrupts ---

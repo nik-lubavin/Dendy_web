@@ -1,6 +1,7 @@
 import { Dmc, Noise, Pulse, Triangle } from './channels.ts';
-import { Mixer } from './mixer.ts';
+import { Mixer, mix } from './mixer.ts';
 import type { Timing } from './region.ts';
+import type { StateVisitor } from './state.ts';
 
 const DEFAULT_SAMPLE_RATE = 48_000;
 const CYCLE_MASK = 0x3fffffff;
@@ -70,6 +71,9 @@ export class Apu {
   private irqDisabled = false;
   private frameIrq = false;
 
+  /** What was heard last before another state was loaded, or -1. */
+  private levelBeforeLoad = -1;
+
   constructor(timing: Timing) {
     this.mixer = new Mixer(timing.cyclesPerSecond, DEFAULT_SAMPLE_RATE);
   }
@@ -129,6 +133,34 @@ export class Apu {
 
   private scheduleEvent(): void {
     this.cyclesToEvent = Math.min(this.cyclesToStep, this.dmc.cyclesToRequest);
+  }
+
+  /** Only after `catchUp`. */
+  visitState(state: StateVisitor): void {
+    this.pulse1.visitState(state);
+    this.pulse2.visitState(state);
+    this.triangle.visitState(state);
+    this.noise.visitState(state);
+    this.dmc.visitState(state);
+    this.cyclesToEvent = state.int(this.cyclesToEvent);
+    this.cycle = state.int(this.cycle);
+    this.step = state.int(this.step);
+    this.cyclesToStep = state.int(this.cyclesToStep);
+    this.restartDelay = state.int(this.restartDelay);
+    this.lengthsWritten = state.flag(this.lengthsWritten);
+    this.hasFiveSteps = state.flag(this.hasFiveSteps);
+    this.restartsWithFiveSteps = state.flag(this.restartsWithFiveSteps);
+    this.irqDisabled = state.flag(this.irqDisabled);
+    this.frameIrq = state.flag(this.frameIrq);
+  }
+
+  /**
+   * Has to be called before another state is loaded. The sound then goes on from the new state, but
+   * the difference between the two is not heard as a click.
+   */
+  prepareForLoad(): void {
+    // After several loads in a row, what counts is still the last thing that was heard.
+    if (this.levelBeforeLoad < 0) this.levelBeforeLoad = this.level;
   }
 
   // --- Registers ---
@@ -212,6 +244,10 @@ export class Apu {
 
   // --- Channels ---
 
+  private get level(): number {
+    return mix(this.pulse1.output + this.pulse2.output, this.triangle.output, this.noise.output, this.dmc.output);
+  }
+
   private runChannels(cycles: number): void {
     this.pulse1.run(cycles);
     this.pulse2.run(cycles);
@@ -223,8 +259,12 @@ export class Apu {
   /** The same, but stops at every change to pass it on to the mixer. */
   private playChannels(cycles: number): void {
     const { pulse1, pulse2, triangle, noise, dmc, mixer } = this;
+    if (this.levelBeforeLoad >= 0) {
+      mixer.shiftLevel(this.level - this.levelBeforeLoad);
+      this.levelBeforeLoad = -1;
+    }
     while (cycles > 0) {
-      mixer.mix(pulse1.output + pulse2.output, triangle.output, noise.output, dmc.output);
+      mixer.setLevel(this.level);
       const span = Math.min(
         cycles,
         pulse1.steadyFor,

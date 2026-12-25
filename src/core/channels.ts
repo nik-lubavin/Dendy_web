@@ -1,3 +1,5 @@
+import type { StateVisitor } from './state.ts';
+
 /** Counts CPU cycles down to the next clock of a channel. */
 class Timer {
   /** Cycles until the next clock, at least 1. */
@@ -16,6 +18,11 @@ class Timer {
     const clocks = 1 + Math.floor(-this.left / this.period);
     this.left += clocks * this.period;
     return clocks;
+  }
+
+  visitState(state: StateVisitor): void {
+    this.left = state.int(this.left);
+    this.period = state.int(this.period);
   }
 }
 
@@ -58,6 +65,15 @@ class LengthCounter {
     if (this.loaded > 0 && this.value === this.valueAtLoad) this.value = this.loaded;
     this.loaded = 0;
   }
+
+  visitState(state: StateVisitor): void {
+    this.value = state.int(this.value);
+    this.loaded = state.int(this.loaded);
+    this.valueAtLoad = state.int(this.valueAtLoad);
+    this.enabled = state.flag(this.enabled);
+    this.halted = state.flag(this.halted);
+    this.nextHalted = state.flag(this.nextHalted);
+  }
 }
 
 /** Volume: either fixed or fading from 15 to 0. */
@@ -96,6 +112,15 @@ class Envelope {
       if (this.decay > 0) this.decay--;
       else if (this.loops) this.decay = 15;
     }
+  }
+
+  visitState(state: StateVisitor): void {
+    this.setting = state.int(this.setting);
+    this.divider = state.int(this.divider);
+    this.decay = state.int(this.decay);
+    this.started = state.flag(this.started);
+    this.loops = state.flag(this.loops);
+    this.isConstant = state.flag(this.isConstant);
   }
 }
 
@@ -175,6 +200,21 @@ export class Pulse {
     return this.isSilent ? Infinity : this.timer.left;
   }
 
+  visitState(state: StateVisitor): void {
+    this.length.visitState(state);
+    this.envelope.visitState(state);
+    this.timer.visitState(state);
+    this.period = state.int(this.period);
+    this.duty = state.int(this.duty);
+    this.step = state.int(this.step);
+    this.sweepShift = state.int(this.sweepShift);
+    this.sweepPeriod = state.int(this.sweepPeriod);
+    this.sweepDivider = state.int(this.sweepDivider);
+    this.sweepEnabled = state.flag(this.sweepEnabled);
+    this.sweepNegates = state.flag(this.sweepNegates);
+    this.sweepReloads = state.flag(this.sweepReloads);
+  }
+
   private get isSilent(): boolean {
     return this.length.value === 0 || this.envelope.volume === 0 || this.isMuted;
   }
@@ -246,6 +286,17 @@ export class Triangle {
     return this.isMoving && !this.isInaudible ? this.timer.left : Infinity;
   }
 
+  visitState(state: StateVisitor): void {
+    this.length.visitState(state);
+    this.timer.visitState(state);
+    this.period = state.int(this.period);
+    this.step = state.int(this.step);
+    this.linear = state.int(this.linear);
+    this.linearSetting = state.int(this.linearSetting);
+    this.linearReloads = state.flag(this.linearReloads);
+    this.control = state.flag(this.control);
+  }
+
   private get isMoving(): boolean {
     return this.length.value > 0 && this.linear > 0;
   }
@@ -304,6 +355,14 @@ export class Noise {
 
   get steadyFor(): number {
     return this.isSilent ? Infinity : this.timer.left;
+  }
+
+  visitState(state: StateVisitor): void {
+    this.length.visitState(state);
+    this.envelope.visitState(state);
+    this.timer.visitState(state);
+    this.shift = state.int(this.shift);
+    this.feedbackBit = state.int(this.feedbackBit);
   }
 
   private get isSilent(): boolean {
@@ -409,6 +468,25 @@ export class Dmc {
     if (this.isWaiting) return 1;
     if (this.startDelay > 0) return this.startDelay;
     return this.bytesLeft > 0 ? this.timer.left + (this.bitsLeft - 1) * this.timer.period : Infinity;
+  }
+
+  visitState(state: StateVisitor): void {
+    this.timer.visitState(state);
+    this.address = state.int(this.address);
+    this.startAddress = state.int(this.startAddress);
+    this.sampleLength = state.int(this.sampleLength);
+    this.bytesLeft = state.int(this.bytesLeft);
+    this.startDelay = state.int(this.startDelay);
+    this.buffer = state.int(this.buffer);
+    this.shift = state.int(this.shift);
+    this.bitsLeft = state.int(this.bitsLeft);
+    this.level = state.int(this.level);
+    this.irq = state.flag(this.irq);
+    this.isWaiting = state.flag(this.isWaiting);
+    this.irqEnabled = state.flag(this.irqEnabled);
+    this.loops = state.flag(this.loops);
+    this.isBufferFull = state.flag(this.isBufferFull);
+    this.isSilent = state.flag(this.isSilent);
   }
 
   private restart(): void {

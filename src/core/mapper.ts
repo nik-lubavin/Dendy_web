@@ -1,4 +1,5 @@
 import { type Mirroring, type Rom, RomFormatError } from './rom.ts';
+import type { StateVisitor } from './state.ts';
 
 export function createMapper(rom: Rom): Mapper {
   switch (rom.mapper) {
@@ -54,6 +55,15 @@ export abstract class Mapper {
   cpuWrite(addr: number, value: number): void {
     if (addr >= 0x8000) this.writeRegister(addr, value);
     else if (addr >= 0x6000 && this.prgRam.length > 0) this.prgRam[(addr - 0x6000) % this.prgRam.length] = value;
+  }
+
+  /** Boards with registers of their own add them here. */
+  visitState(state: StateVisitor): void {
+    state.ints(this.prgBanks);
+    state.ints(this.chrBanks);
+    state.ints(this.nametables);
+    state.bytes(this.prgRam);
+    if (this.chrWritable) state.bytes(this.chr);
   }
 
   /** Maps `count` 8 KiB slots, starting at `slot`, to consecutive ROM from `offset` on. */
