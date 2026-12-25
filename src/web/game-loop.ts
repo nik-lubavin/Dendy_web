@@ -4,13 +4,13 @@ const MAX_FRAMES_BEHIND = 6;
 /** Calls `onFrame` at the console's own rate, whatever the refresh rate of the display. */
 export class GameLoop {
   private readonly frameTime: number;
-  private readonly onFrame: (isLast: boolean) => void;
+  private readonly onFrame: (framesLeft: number) => void;
   private request = 0;
   private lastTime = 0;
   private owed = 0;
 
-  /** `onFrame` gets true for the last frame of a batch, the only one that will be seen. */
-  constructor(framesPerSecond: number, onFrame: (isLast: boolean) => void) {
+  /** `onFrame` gets the number of frames that still follow before the display shows anything. */
+  constructor(framesPerSecond: number, onFrame: (framesLeft: number) => void) {
     this.frameTime = 1000 / framesPerSecond;
     this.onFrame = onFrame;
   }
@@ -38,7 +38,7 @@ export class GameLoop {
     if (this.owed > MAX_FRAMES_BEHIND) this.owed = 1;
     while (this.owed >= 1) {
       this.owed--;
-      this.onFrame(this.owed < 1);
+      this.onFrame(Math.floor(this.owed));
     }
   };
 }

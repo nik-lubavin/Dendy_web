@@ -2,47 +2,57 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { Button } from '../src/core/controllers.ts';
 import { GameLoop } from '../src/web/game-loop.ts';
 import { Keyboard } from '../src/web/keyboard.ts';
+import { RGBA } from '../src/web/palette.ts';
+import { Screen } from '../src/web/screen.ts';
 
 describe('Keyboard', () => {
   function create(isActive = () => true) {
     const target = new EventTarget();
-    const keyboard = new Keyboard(target as Window, isActive);
+    const pads: number[] = [];
+    new Keyboard(target as Window, isActive, (pad) => pads.push(pad));
     const send = (type: string, code = '', extra = {}) => {
       const event = Object.assign(new Event(type, { cancelable: true }), { code, ...extra });
       target.dispatchEvent(event);
       return event;
     };
-    return { keyboard, send };
+    return { pads, send };
   }
 
   test('maps held keys to buttons', () => {
-    const { keyboard, send } = create();
+    const { pads, send } = create();
     expect(send('keydown', 'KeyX').defaultPrevented).toBe(true);
     send('keydown', 'ArrowRight');
-    expect(keyboard.pad).toBe(Button.A | Button.Right);
     send('keyup', 'KeyX');
-    expect(keyboard.pad).toBe(Button.Right);
+    expect(pads).toEqual([Button.A, Button.A | Button.Right, Button.Right]);
+  });
+
+  test('says nothing while a held key repeats', () => {
+    const { pads, send } = create();
+    for (let i = 0; i < 3; i++) send('keydown', 'KeyX');
+    expect(pads).toEqual([Button.A]);
   });
 
   test('opposite directions cancel out', () => {
-    const { keyboard, send } = create();
+    const { pads, send } = create();
     for (const code of ['ArrowLeft', 'ArrowRight', 'ArrowUp']) send('keydown', code);
-    expect(keyboard.pad).toBe(Button.Up);
+    expect(pads).toEqual([Button.Left, 0, Button.Up]);
   });
 
   test('releases everything when the window loses focus', () => {
-    const { keyboard, send } = create();
+    const { pads, send } = create();
     send('keydown', 'KeyZ');
     send('blur');
-    expect(keyboard.pad).toBe(0);
+    expect(pads).toEqual([Button.B, 0]);
   });
 
   test('leaves other keys, shortcuts and an inactive page alone', () => {
-    const { keyboard, send } = create();
+    const { pads, send } = create();
     expect(send('keydown', 'KeyR').defaultPrevented).toBe(false);
     expect(send('keydown', 'KeyZ', { metaKey: true }).defaultPrevented).toBe(false);
-    expect(create(() => false).send('keydown', 'Enter').defaultPrevented).toBe(false);
-    expect(keyboard.pad).toBe(0);
+    expect(pads).toEqual([]);
+    const inactive = create(() => false);
+    expect(inactive.send('keydown', 'Enter').defaultPrevented).toBe(false);
+    expect(inactive.pads).toEqual([]);
   });
 });
 
@@ -70,11 +80,11 @@ describe('GameLoop', () => {
     expect(Math.abs(countFrames(refreshRate, 10) - 600)).toBeLessThanOrEqual(1);
   });
 
-  test('marks only the last frame of a batch as visible', () => {
-    const visible: boolean[] = [];
-    new GameLoop(60, (isLast) => visible.push(isLast)).start();
-    callback!(34);
-    expect(visible).toEqual([false, true]);
+  test('tells how many frames are left before the display shows anything', () => {
+    const left: number[] = [];
+    new GameLoop(60, (framesLeft) => left.push(framesLeft)).start();
+    callback!(51);
+    expect(left).toEqual([2, 1, 0]);
   });
 
   test('does not race to catch up after a stall', () => {
@@ -90,5 +100,45 @@ describe('GameLoop', () => {
     loop.stop();
     expect(loop.isRunning).toBe(false);
     expect(callback).toBeUndefined();
+  });
+});
+
+describe('Screen', () => {
+  const BLACK = 0x0f;
+  const WHITE = 0x20;
+
+  function create() {
+    const shown: number[][] = [];
+    const context = {
+      createImageData: (width: number, height: number) => ({ data: new Uint8ClampedArray(width * height * 4) }),
+      putImageData: ({ data }: ImageData) => shown.push([...data.subarray(0, 4)]),
+    };
+    const screen = new Screen({ getContext: () => context } as unknown as OffscreenCanvas);
+    return { shown, add: (color: number) => screen.add(new Uint16Array(256 * 240).fill(color)), show: () => screen.show() };
+  }
+
+  test('shows a single frame as it is', () => {
+    const { shown, add, show } = create();
+    for (const color of [WHITE, BLACK, 0x16]) {
+      add(color);
+      show();
+    }
+    expect(shown).toEqual([WHITE, BLACK, 0x16].map((color) => [...RGBA.subarray(color * 4, color * 4 + 4)]));
+  });
+
+  test('something that blinks every other frame stays visible at half the refresh rate', () => {
+    const { shown, add, show } = create();
+    for (let picture = 0; picture < 3; picture++) {
+      add(WHITE);
+      add(BLACK);
+      show();
+    }
+    expect(shown).toEqual(Array(3).fill([127, 127, 127, 255]));
+  });
+
+  test('keeps the picture when there is no new frame', () => {
+    const { shown, show } = create();
+    show();
+    expect(shown).toEqual([]);
   });
 });

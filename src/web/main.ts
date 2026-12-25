@@ -1,9 +1,5 @@
-import { Nes } from '../core/nes.ts';
-import { RomFormatError } from '../core/rom.ts';
-import { GameLoop } from './game-loop.ts';
+import { Emulator } from './emulator.ts';
 import { Keyboard } from './keyboard.ts';
-import { extractRom } from './rom-file.ts';
-import { Screen } from './screen.ts';
 import { Sound } from './sound.ts';
 
 function find<T extends HTMLElement>(id: string): T {
@@ -19,22 +15,21 @@ const volumeInput = find<HTMLInputElement>('volume');
 const message = find('message');
 const title = find('title');
 
-const screen = new Screen(find<HTMLCanvasElement>('screen'));
-const sound = new Sound();
-let loop: GameLoop | null = null;
+const emulator = new Emulator(find<HTMLCanvasElement>('screen'));
+const sound = new Sound(emulator);
+let hasGame = false;
 let pausedByUser = false;
 let isMuted = false;
-const keyboard = new Keyboard(window, () => loop?.isRunning ?? false);
+new Keyboard(window, isRunning, (pad) => emulator.setPad(pad));
 
 async function open(file: File): Promise<void> {
   message.textContent = '';
   startSound();
   try {
-    const nes = new Nes(await extractRom(new Uint8Array(await file.arrayBuffer())));
+    await emulator.load(new Uint8Array(await file.arrayBuffer()));
     title.textContent = file.name.replace(/\.(nes|zip)$/i, '');
-    play(nes);
+    play();
   } catch (error) {
-    if (!(error instanceof RomFormatError)) console.error(error);
     const reason = error instanceof Error ? error.message : String(error);
     message.textContent = `Не получилось открыть «${file.name}»: ${reason}`;
   }
@@ -48,24 +43,20 @@ function startSound(): void {
   });
 }
 
-function play(nes: Nes): void {
-  loop?.stop();
-  loop = new GameLoop(nes.framesPerSecond, (isLast) => {
-    nes.sampleRate = sound.sampleRate;
-    nes.runFrame(keyboard.pad, 0, { video: isLast, audio: true });
-    sound.play(nes.samples);
-    if (isLast) screen.draw(nes.frame);
-  });
+function play(): void {
+  hasGame = true;
   pausedByUser = false;
   document.body.classList.add('playing');
-  updateLoop();
+  update();
 }
 
-function updateLoop(): void {
-  if (!loop) return;
+function isRunning(): boolean {
   // Browsers throttle hidden tabs, so stop cleanly instead.
-  if (pausedByUser || document.hidden) loop.stop();
-  else loop.start();
+  return hasGame && !pausedByUser && !document.hidden;
+}
+
+function update(): void {
+  emulator.run(isRunning());
   pauseButton.textContent = pausedByUser ? 'Продолжить' : 'Пауза';
 }
 
@@ -79,7 +70,7 @@ fileInput.addEventListener('change', () => {
 
 pauseButton.addEventListener('click', () => {
   pausedByUser = !pausedByUser;
-  updateLoop();
+  update();
 });
 
 function updateVolume(): void {
@@ -99,7 +90,7 @@ volumeInput.addEventListener('input', () => {
 
 updateVolume();
 
-document.addEventListener('visibilitychange', updateLoop);
+document.addEventListener('visibilitychange', update);
 
 document.addEventListener('dragover', (event) => {
   event.preventDefault();
