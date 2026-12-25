@@ -14,6 +14,7 @@ test('nestest: every instruction matches the reference log, CPU and PPU timing i
   log.forEach((line, index) => {
     const [, pc, a, x, y, p, sp, scanline, dot, cycles] = LINE.exec(line)!;
     const expected = `${pc} A:${a} X:${x} Y:${y} P:${p} SP:${sp} PPU:${scanline},${dot} CYC:${cycles}`;
+    ppu.catchUp();
     const actual =
       `${hex(cpu.pc, 4)} A:${hex(cpu.a)} X:${hex(cpu.x)} Y:${hex(cpu.y)} ` +
       `P:${hex(cpu.p)} SP:${hex(cpu.sp)} PPU:${ppu.line},${ppu.dot} CYC:${cpu.cycles}`;

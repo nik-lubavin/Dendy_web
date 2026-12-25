@@ -16,6 +16,7 @@ class FlatMemory implements CpuBus {
   readonly prgBanks = Int32Array.of(0x0000, 0x2000, 0x4000, 0x6000);
   nmiLine = false;
   irqLine = false;
+  readonly sampleAddress = -1;
   cycle = 0;
   /** Called at the end of every cycle. */
   onCycle: (cycle: number) => void = () => {};
@@ -35,6 +36,8 @@ class FlatMemory implements CpuBus {
   run(): number {
     return 1;
   }
+
+  receiveSample(): void {}
 }
 
 function start(...program: number[]) {

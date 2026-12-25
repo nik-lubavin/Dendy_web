@@ -1,3 +1,4 @@
+import { Apu } from './apu.ts';
 import { Bus } from './bus.ts';
 import { Controllers } from './controllers.ts';
 import { Cpu } from './cpu.ts';
@@ -9,15 +10,22 @@ import { parseRom } from './rom.ts';
 export interface FrameOptions {
   /** False skips drawing, for frames nobody will see. The game cannot tell the difference. */
   video: boolean;
+  /** False skips making samples, for frames nobody will hear. The game cannot tell that either. */
+  audio: boolean;
 }
+
+const NO_SAMPLES = new Float32Array(0);
 
 /** The whole console. The same ROM and the same input always give the same result. */
 export class Nes {
   readonly framesPerSecond: number;
   readonly cpu: Cpu;
   readonly ppu: Ppu;
+  readonly apu: Apu;
   readonly bus: Bus;
   readonly mapper: Mapper;
+  /** The sound of the last frame, one channel at `sampleRate`. Valid until the next one. */
+  samples: Float32Array = NO_SAMPLES;
   private readonly controllers = new Controllers();
 
   constructor(file: Uint8Array, region: Region = 'ntsc') {
@@ -25,7 +33,8 @@ export class Nes {
     this.mapper = createMapper(parseRom(file));
     this.framesPerSecond = timing.framesPerSecond;
     this.ppu = new Ppu(this.mapper, timing);
-    this.bus = new Bus(this.mapper, this.ppu, this.controllers);
+    this.apu = new Apu(timing);
+    this.bus = new Bus(this.mapper, this.ppu, this.apu, this.controllers);
     this.cpu = new Cpu(this.bus);
     this.ppu.onFrame = () => this.cpu.stop();
     this.cpu.reset();
@@ -36,14 +45,26 @@ export class Nes {
     return this.ppu.frame;
   }
 
+  get sampleRate(): number {
+    return this.apu.mixer.sampleRate;
+  }
+
+  /** Can be adjusted a little at any time, to keep up with a sound card whose clock is slightly off. */
+  set sampleRate(value: number) {
+    this.apu.mixer.sampleRate = value;
+  }
+
   /**
    * Runs until the picture is complete. That is also when games read the pads,
    * so input passed here takes effect with the least delay.
    */
-  runFrame(pad1: number, pad2: number, { video }: FrameOptions): void {
+  runFrame(pad1: number, pad2: number, { video, audio }: FrameOptions): void {
     this.controllers.pads[0] = pad1;
     this.controllers.pads[1] = pad2;
     this.ppu.videoEnabled = video;
+    this.apu.audioEnabled = audio;
     this.cpu.run();
+    this.apu.catchUp();
+    this.samples = audio ? this.apu.mixer.takeSamples() : NO_SAMPLES;
   }
 }

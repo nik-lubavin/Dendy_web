@@ -3,16 +3,8 @@ import { createMapper } from '../src/core/mapper.ts';
 import { Ppu } from '../src/core/ppu.ts';
 import { type Region, TIMINGS } from '../src/core/region.ts';
 import { parseRom } from '../src/core/rom.ts';
+import { createRandom } from './helpers/random.ts';
 import { buildRom } from './helpers/rom-builder.ts';
-
-/** A small deterministic generator, so a failure can be repeated. */
-function createRandom(seed: number) {
-  let state = seed;
-  return (limit: number) => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return Math.floor((state / 2 ** 32) * limit);
-  };
-}
 
 function createPpu(region: Region): Ppu {
   return new Ppu(createMapper(parseRom(buildRom())), TIMINGS[region]);
@@ -21,11 +13,11 @@ function createPpu(region: Region): Ppu {
 /** What the console does: nothing until something may happen. */
 function advanceByEvent(ppu: Ppu, dots: number): void {
   while (dots > 0) {
-    const span = Math.min(dots, ppu.dotsToEvent);
+    const span = Math.min(dots, ppu.run());
     ppu.advance(span);
-    ppu.catchUp();
     dots -= span;
   }
+  ppu.run();
 }
 
 /**

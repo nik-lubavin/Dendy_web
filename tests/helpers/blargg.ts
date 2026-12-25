@@ -2,7 +2,7 @@ import { Nes } from '../../src/core/nes.ts';
 
 const MAX_FRAMES = 60 * 60;
 const RUNNING = 0x80;
-const VIDEO_OFF = { video: false };
+const HIDDEN = { video: false, audio: false };
 
 export interface Verdict {
   passed: boolean;
@@ -34,9 +34,34 @@ export function runWithResultCode(file: Uint8Array, resultAddr = 0xf8): Verdict 
   return { passed: code === 1, details: `result code ${code}` };
 }
 
+/** ROMs that report only on the screen. Returns its text once `end` appears in it. */
+export function runWithScreen(file: Uint8Array, end: RegExp): string {
+  const nes = new Nes(file);
+  let text = '';
+  let frame = 0;
+  runUntil(nes, () => {
+    if (++frame % 10 !== 0) return false;
+    text = readScreen(nes);
+    return end.test(text);
+  });
+  return text;
+}
+
+/** These ROMs number their characters as in ASCII. Moves the PPU address, so use it only when the picture is off or final. */
+function readScreen({ ppu }: Nes): string {
+  ppu.readRegister(2);
+  ppu.writeRegister(6, 0x20);
+  ppu.writeRegister(6, 0x00);
+  ppu.readRegister(7);
+  const rows = Array.from({ length: 30 }, () =>
+    String.fromCharCode(...Array.from({ length: 32 }, () => ppu.readRegister(7))).replaceAll('\0', ' ').trim(),
+  );
+  return rows.filter((row) => row !== '').join('\n');
+}
+
 function runUntil(nes: Nes, done: () => boolean): void {
   for (let frame = 0; frame < MAX_FRAMES; frame++) {
-    nes.runFrame(0, 0, VIDEO_OFF);
+    nes.runFrame(0, 0, HIDDEN);
     if (nes.cpu.jammed) throw new Error(`CPU jammed at $${nes.cpu.pc.toString(16)}`);
     if (done()) return;
   }

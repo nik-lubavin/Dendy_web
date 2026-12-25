@@ -62,7 +62,7 @@ export class Ppu {
   line = 0;
   dot = 0;
   /** How many dots after `line` and `dot` the vblank flag may change next. */
-  dotsToEvent = 0;
+  private dotsToEvent = 0;
   /** Dots that have passed but have not been run yet. */
   private debt = 0;
 
@@ -127,7 +127,13 @@ export class Ppu {
     this.debt += dots;
   }
 
-  /** Runs everything that was put off. Needed once `dotsToEvent` is over, or when anything the PPU can see changes. */
+  /** Catches up if the vblank flag may have changed. Returns the number of dots until the next time. */
+  run(): number {
+    if (this.debt >= this.dotsToEvent) this.catchUp();
+    return this.dotsToEvent - this.debt;
+  }
+
+  /** Runs everything that was put off. Needed before anything the PPU can see changes. */
   catchUp(): void {
     if (this.debt <= 0) return;
     let dots = this.debt;

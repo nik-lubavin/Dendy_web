@@ -12,13 +12,19 @@ export interface CpuBus {
   readonly prgBanks: Int32Array;
   readonly nmiLine: boolean;
   readonly irqLine: boolean;
+  /** The address of a byte that the sound chip needs now, or -1. The CPU stops to pass it to `receiveSample`. */
+  readonly sampleAddress: number;
+  receiveSample(value: number): void;
   /** Reads $2000-$7FFF. `openBus` is the last value on the bus, seen where nothing answers. */
   read(addr: number, openBus: number): number;
   /** Writes $2000-$FFFF. */
   write(addr: number, value: number): void;
   /** Hands over time that has passed, without running anything yet. */
   addTime(cycles: number): void;
-  /** Runs the other chips up to now. Returns the number of cycles, at least 1, until an interrupt line may change. */
+  /**
+   * Runs whatever is due on the other chips. Returns the number of cycles, at least 1, until
+   * an interrupt line or `sampleAddress` may change.
+   */
   run(): number;
 }
 
@@ -37,6 +43,11 @@ const CYCLE_MASK = 0x3fffffff;
 
 const OAM_DMA = 0x4014;
 const OAM_DATA = 0x2004;
+const PAD_1 = 0x4016;
+const PAD_2 = 0x4017;
+
+/** How long the CPU must have been stopped before it can fetch a sample. */
+const SAMPLE_WAIT = 2;
 
 const NMI_VECTOR = 0xfffa;
 const RESET_VECTOR = 0xfffc;
@@ -75,8 +86,13 @@ export class Cpu {
   /** Set when the loop has more to do after an instruction than start the next one. */
   private attention = false;
   private stopping = false;
-  /** The page waiting to be copied to sprite memory, or -1. */
+
+  // Both kinds of DMA stop the CPU as soon as it reads something.
+  /** The page being copied to sprite memory, or -1. */
   private dmaPage = -1;
+  /** Cycles to stay stopped before the sample fetch, or -1 if none is due. */
+  private sampleWait = -1;
+  private isStopped = false;
 
   // An instruction is followed by an interrupt if there was one before its last cycle.
   private nmiLine = false;
@@ -103,7 +119,7 @@ export class Cpu {
   reset(): void {
     this.jammed = false;
     this.attention = false;
-    this.dmaPage = -1;
+    this.dmaPage = this.sampleWait = -1;
     this.nmiLine = this.nmiPending = this.irqLine = false;
     this.irqCycle = this.flagsForIrq = -1;
     this.read(this.pc);
@@ -148,9 +164,13 @@ export class Cpu {
   /** Brings the other chips up to date and looks at the interrupt lines. */
   private synchronize(): void {
     this.passTime();
-    this.countdown = this.cyclesLeft = this.bus.run();
+    const cyclesToEvent = this.bus.run();
+    // The very next read has to notice that it should start a DMA.
+    this.countdown = this.cyclesLeft = this.dmaPage >= 0 && !this.isStopped ? 1 : cyclesToEvent;
 
-    const { nmiLine, irqLine } = this.bus;
+    const { nmiLine, irqLine, sampleAddress } = this.bus;
+    if (sampleAddress < 0) this.sampleWait = -1;
+    else if (this.sampleWait < 0) this.sampleWait = SAMPLE_WAIT;
     if (nmiLine !== this.nmiLine) {
       this.nmiLine = nmiLine;
       if (nmiLine && !this.nmiPending) {
@@ -177,20 +197,9 @@ export class Cpu {
 
     if (!this.irqLine) this.irqCycle = -1;
 
-    // The copy stops the CPU on its next read, which is always the start of what follows.
-    if (this.dmaPage >= 0) this.runOamDma();
     // The first instruction of a BRK handler always runs before another interrupt.
     if ((nmi || irq) && opcode !== BRK && !this.jammed) this.interrupt();
     this.attention = this.nmiPending || (this.irqLine && (this.p & I) === 0);
-  }
-
-  /** Copies a page to sprite memory in 513 cycles, or 514 when it has to wait for a read cycle. */
-  private runOamDma(): void {
-    const base = this.dmaPage << 8;
-    this.dmaPage = -1;
-    this.read(this.pc);
-    if (this.cycles & 1) this.read(this.pc);
-    for (let i = 0; i < 0x100; i++) this.write(OAM_DATA, this.read(base | i));
   }
 
   private interrupt(): void {
@@ -217,6 +226,60 @@ export class Cpu {
     this.attention = true;
   }
 
+  // --- DMA ---
+
+  /**
+   * Ends a read cycle in which the other chips were due. If a DMA was waiting for a read, it has just
+   * stopped the CPU, which does the same read once more when the DMA is over.
+   */
+  private finishRead(addr: number, value: number): number {
+    if (this.isStopped || (this.dmaPage < 0 && this.sampleWait < 0)) {
+      this.synchronize();
+      return value;
+    }
+    this.isStopped = true;
+    if (this.sampleWait > 0) this.sampleWait--;
+    this.synchronize();
+    this.runDma(addr);
+    this.isStopped = false;
+    return this.read(addr);
+  }
+
+  /**
+   * Copies a page to sprite memory, fetches a sample, or both at once. Reads happen in even cycles
+   * and writes in odd ones. A sample takes over a read, and the copy continues two cycles later.
+   */
+  private runDma(addr: number): void {
+    let copied = 0;
+    let value = 0;
+    let hasValue = false;
+    while (this.dmaPage >= 0 || this.sampleWait >= 0) {
+      const canRead = (this.cycles & 1) === 0;
+      const { sampleWait } = this;
+      if (sampleWait > 0) this.sampleWait--;
+      if (canRead && sampleWait === 0) {
+        const sample = this.read(this.bus.sampleAddress);
+        this.bus.receiveSample(sample);
+        this.sampleWait = -1;
+      } else if (canRead && this.dmaPage >= 0) {
+        value = this.read((this.dmaPage << 8) | copied);
+        hasValue = true;
+      } else if (hasValue) {
+        hasValue = false;
+        if (++copied === 0x100) this.dmaPage = -1;
+        this.write(OAM_DATA, value);
+      } else {
+        this.repeatRead(addr);
+      }
+    }
+  }
+
+  /** A stopped CPU keeps reading the same address, but the pads take that for a single long read. */
+  private repeatRead(addr: number): void {
+    if (addr !== PAD_1 && addr !== PAD_2) this.read(addr);
+    else if (--this.cyclesLeft === 0) this.synchronize();
+  }
+
   // --- Bus access: each call is one cycle ---
 
   private read(addr: number): number {
@@ -225,8 +288,7 @@ export class Cpu {
     else if (addr < 0x2000) value = this.ram[addr & 0x7ff];
     else value = this.readBus(addr);
     this.openBus = value;
-    if (--this.cyclesLeft === 0) this.synchronize();
-    return value;
+    return --this.cyclesLeft === 0 ? this.finishRead(addr, value) : value;
   }
 
   private write(addr: number, value: number): void {
@@ -240,8 +302,7 @@ export class Cpu {
   private readRam(addr: number): number {
     const value = this.ram[addr];
     this.openBus = value;
-    if (--this.cyclesLeft === 0) this.synchronize();
-    return value;
+    return --this.cyclesLeft === 0 ? this.finishRead(addr, value) : value;
   }
 
   /** `write` for the zero page and the stack. */
@@ -260,10 +321,7 @@ export class Cpu {
   private writeBus(addr: number, value: number): void {
     if (addr < 0x6000 || addr >= 0x8000) this.passTime();
     this.bus.write(addr, value);
-    if (addr === OAM_DMA) {
-      this.dmaPage = value;
-      this.attention = true;
-    }
+    if (addr === OAM_DMA) this.dmaPage = value;
   }
 
   private fetch(): number {
@@ -272,8 +330,7 @@ export class Cpu {
     if (pc < 0x8000) return this.read(pc);
     const value = this.prg[this.prgBanks[(pc >> 13) & 3] + (pc & 0x1fff)];
     this.openBus = value;
-    if (--this.cyclesLeft === 0) this.synchronize();
-    return value;
+    return --this.cyclesLeft === 0 ? this.finishRead(pc, value) : value;
   }
 
   private read16(addr: number): number {

@@ -17,19 +17,20 @@ const path = process.argv[2] ?? DEFAULT_GAME;
 if (!existsSync(path)) throw new Error(`There is no game at ${path}`);
 const rom = await extractRom(new Uint8Array(readFileSync(path)));
 
-/** Gets past the title screen, then runs right, shooting and jumping. */
+/** Gets past the title screen, then runs right, shooting and jumping. One more Start would pause the game. */
 function input(frame: number): number {
-  if (frame < 800) return frame % 100 < 6 ? Button.Start : 0;
+  if (frame < 600) return frame % 100 < 6 ? Button.Start : 0;
   return Button.Right | (frame & 4 ? Button.B : 0) | (frame % 50 < 12 ? Button.A : 0);
 }
 
-function measure(video: boolean): { average: number; worst: number } {
+function measure(visible: boolean): { average: number; worst: number } {
   const nes = new Nes(rom);
-  for (let frame = 0; frame < WARM_UP_FRAMES; frame++) nes.runFrame(input(frame), 0, { video });
+  const options = { video: visible, audio: visible };
+  for (let frame = 0; frame < WARM_UP_FRAMES; frame++) nes.runFrame(input(frame), 0, options);
   const times: number[] = [];
   for (let frame = 0; frame < MEASURED_FRAMES; frame++) {
     const start = performance.now();
-    nes.runFrame(input(WARM_UP_FRAMES + frame), 0, { video });
+    nes.runFrame(input(WARM_UP_FRAMES + frame), 0, options);
     times.push(performance.now() - start);
   }
   times.sort((a, b) => a - b);
@@ -40,8 +41,8 @@ function measure(video: boolean): { average: number; worst: number } {
   };
 }
 
-function best(video: boolean): { average: number; worst: number } {
-  const rounds = Array.from({ length: ROUNDS }, () => measure(video));
+function best(visible: boolean): { average: number; worst: number } {
+  const rounds = Array.from({ length: ROUNDS }, () => measure(visible));
   return rounds.reduce((a, b) => (a.average < b.average ? a : b));
 }
 
