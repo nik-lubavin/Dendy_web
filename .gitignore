@@ -1,6 +1,7 @@
 .cursor/
 node_modules/
 dist/
+.wrangler/
 rom/
 tests/roms/
 *.nes
