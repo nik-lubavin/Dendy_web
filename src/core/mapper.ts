@@ -20,6 +20,10 @@ const NAMETABLES: Record<Mirroring, readonly number[]> = {
 
 /** A cartridge board: decides which memory the CPU and the PPU see at each address. */
 export abstract class Mapper {
+  /** Program ROM. */
+  readonly prg: Uint8Array;
+  /** Offsets into `prg` for each 8 KiB of $8000-$FFFF. The CPU reads through these directly. */
+  readonly prgBanks = new Int32Array(4);
   /** Pattern memory, ROM or RAM. */
   readonly chr: Uint8Array;
   readonly chrWritable: boolean;
@@ -28,12 +32,12 @@ export abstract class Mapper {
   /** Offsets into nametable memory for $2000, $2400, $2800 and $2C00. */
   readonly nametables = new Int32Array(4);
 
-  protected readonly prg: Uint8Array;
   protected readonly prgRam: Uint8Array;
 
   constructor(rom: Rom) {
     this.prg = rom.prg;
     this.prgRam = new Uint8Array(rom.prgRamSize);
+    this.mapPrg(0, 4, 0);
     this.chrWritable = rom.chr.length === 0;
     this.chr = this.chrWritable ? new Uint8Array(rom.chrRamSize) : rom.chr;
     for (let i = 0; i < 8; i++) this.chrBanks[i] = (i * 0x400) % this.chr.length;
@@ -42,7 +46,7 @@ export abstract class Mapper {
 
   /** $4020-$FFFF. `openBus` is what the CPU sees when no chip answers. */
   cpuRead(addr: number, openBus: number): number {
-    if (addr >= 0x8000) return this.readPrg(addr);
+    if (addr >= 0x8000) return this.prg[this.prgBanks[(addr >> 13) & 3] + (addr & 0x1fff)];
     if (addr >= 0x6000 && this.prgRam.length > 0) return this.prgRam[(addr - 0x6000) % this.prgRam.length];
     return openBus;
   }
@@ -52,41 +56,32 @@ export abstract class Mapper {
     else if (addr >= 0x6000 && this.prgRam.length > 0) this.prgRam[(addr - 0x6000) % this.prgRam.length] = value;
   }
 
-  protected abstract readPrg(addr: number): number;
+  /** Maps `count` 8 KiB slots, starting at `slot`, to consecutive ROM from `offset` on. */
+  protected mapPrg(slot: number, count: number, offset: number): void {
+    for (let i = 0; i < count; i++) this.prgBanks[slot + i] = (offset + i * 0x2000) % this.prg.length;
+  }
+
   protected abstract writeRegister(addr: number, value: number): void;
 }
 
 /** Mapper 0: 16 or 32 KiB of fixed PRG. */
 class Nrom extends Mapper {
-  protected readPrg(addr: number): number {
-    return this.prg[(addr - 0x8000) % this.prg.length];
-  }
-
   protected writeRegister(): void {}
 }
 
 /** Mapper 2: a switchable 16 KiB bank at $8000, the last bank fixed at $C000. */
 class Uxrom extends Mapper {
-  private bank = 0;
-  private readonly bankCount: number;
-  private readonly lastBankOffset: number;
   private readonly hasBusConflicts: boolean;
 
   constructor(rom: Rom) {
     super(rom);
-    this.bankCount = rom.prg.length >> 14;
-    this.lastBankOffset = rom.prg.length - 0x4000;
     this.hasBusConflicts = rom.submapper === 2;
-  }
-
-  protected readPrg(addr: number): number {
-    const base = addr < 0xc000 ? this.bank << 14 : this.lastBankOffset;
-    return this.prg[base + (addr & 0x3fff)];
+    this.mapPrg(2, 2, rom.prg.length - 0x4000);
   }
 
   protected writeRegister(addr: number, value: number): void {
     // Without address decoding the ROM drives the bus too, and zero bits win.
-    const latched = this.hasBusConflicts ? value & this.readPrg(addr) : value;
-    this.bank = latched % this.bankCount;
+    const bank = this.hasBusConflicts ? value & this.cpuRead(addr, 0) : value;
+    this.mapPrg(0, 2, bank * 0x4000);
   }
 }

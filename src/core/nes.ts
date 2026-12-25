@@ -27,6 +27,7 @@ export class Nes {
     this.ppu = new Ppu(this.mapper, timing);
     this.bus = new Bus(this.mapper, this.ppu, this.controllers);
     this.cpu = new Cpu(this.bus);
+    this.ppu.onFrame = () => this.cpu.stop();
     this.cpu.reset();
   }
 
@@ -43,7 +44,6 @@ export class Nes {
     this.controllers.pads[0] = pad1;
     this.controllers.pads[1] = pad2;
     this.ppu.videoEnabled = video;
-    const { frameCount } = this.ppu;
-    while (this.ppu.frameCount === frameCount) this.cpu.step();
+    this.cpu.run();
   }
 }

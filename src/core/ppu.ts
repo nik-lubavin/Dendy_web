@@ -5,6 +5,7 @@ export const SCREEN_WIDTH = 256;
 export const SCREEN_HEIGHT = 240;
 
 const LAST_DOT = 340;
+const DOTS_PER_LINE = LAST_DOT + 1;
 
 // PPUCTRL
 const CTRL_INCREMENT_32 = 0x04;
@@ -40,22 +41,35 @@ const SPREAD = Int32Array.from({ length: 256 }, (_, byte) => {
   return nibbles;
 });
 
-/** Ricoh 2C02, emulated dot by dot. */
+/**
+ * Ricoh 2C02.
+ *
+ * Time passes through `advance`, but the work is put off until `catchUp`: when the
+ * CPU touches a register or an interrupt is due. By then whole lines have usually gone by with
+ * nothing changing, and those are drawn in one go. The rest runs dot by dot. Both
+ * ways give the same result; the dot-by-dot one is the reference.
+ */
 export class Ppu {
   /** 6 bits of colour with the 3 emphasis bits above them. */
   readonly frame = new Uint16Array(SCREEN_WIDTH * SCREEN_HEIGHT);
-  /** Frames finished so far; grows by one at the start of vblank. */
-  frameCount = 0;
   nmiLine = false;
+  /** Called when a picture is complete, at the start of vblank. */
+  onFrame: () => void = () => {};
   /** Turns off drawing to `frame`. Everything a game can observe still happens. */
   videoEnabled = true;
 
-  /** The next dot to run. */
+  /** The next dot to run, as of the last `catchUp`. */
   line = 0;
   dot = 0;
+  /** How many dots after `line` and `dot` the vblank flag may change next. */
+  dotsToEvent = 0;
+  /** Dots that have passed but have not been run yet. */
+  private debt = 0;
 
   private readonly vram = new Uint8Array(0x1000);
   private readonly palette = new Uint8Array(0x20);
+  /** The palette as pixels of `frame`, with the greyscale and emphasis bits applied. */
+  private readonly pixels = new Uint16Array(0x20);
   private readonly oam = new Uint8Array(0x100);
 
   private ctrl = 0;
@@ -76,8 +90,7 @@ export class Ppu {
   private secondWrite = false;
 
   // Background pipeline: the tile under the beam, the one after it, and the one being fetched
-  private currentTile = 0;
-  private nextTile = 0;
+  private readonly tiles = new Int32Array(2);
   private fetchedName = 0;
   private fetchedAttribute = 0;
   private fetchedLow = 0;
@@ -86,6 +99,8 @@ export class Ppu {
   private readonly found = new Uint8Array(8);
   private foundCount = 0;
   private overflowDot = 0;
+  /** Background of a whole line. Starts `fineX` pixels early, hence the extra tile. */
+  private readonly backgroundLine = new Uint8Array(SCREEN_WIDTH + 8);
   // Sprites on the line being drawn
   private readonly spriteLine = new Uint8Array(SCREEN_WIDTH);
   private hasSprites = false;
@@ -94,27 +109,86 @@ export class Ppu {
   private readonly mapper: Mapper;
   private readonly timing: Timing;
   private readonly preRenderLine: number;
+  /** Positions, counted in dots from the top of the picture, where the vblank flag rises and falls. */
+  private readonly vblankStart: number;
+  private readonly vblankEnd: number;
 
   constructor(mapper: Mapper, timing: Timing) {
     this.mapper = mapper;
     this.timing = timing;
     this.preRenderLine = timing.scanlines - 1;
+    this.vblankStart = timing.vblankLine * DOTS_PER_LINE + 1;
+    this.vblankEnd = this.preRenderLine * DOTS_PER_LINE + 1;
+    this.scheduleEvent();
   }
 
-  run(dots: number): void {
-    // Nothing happens between the end of the picture and the pre-render line, except at the start of a line.
-    if (this.line >= SCREEN_HEIGHT && this.line !== this.preRenderLine && this.dot > 1 && this.dot + dots <= LAST_DOT) {
-      this.dot += dots;
-      return;
+  /** Lets time pass without running anything. A negative number takes some of it back. */
+  advance(dots: number): void {
+    this.debt += dots;
+  }
+
+  /** Runs everything that was put off. Needed once `dotsToEvent` is over, or when anything the PPU can see changes. */
+  catchUp(): void {
+    if (this.debt <= 0) return;
+    let dots = this.debt;
+    this.debt = 0;
+    while (dots > 0) {
+      if (this.line < SCREEN_HEIGHT && this.dot === 0 && dots >= DOTS_PER_LINE) {
+        if (this.rendering) this.renderLine(this.line);
+        else if (this.videoEnabled) this.drawBackdropLine(this.line);
+        this.line++;
+        dots -= DOTS_PER_LINE;
+        continue;
+      }
+      const idle = Math.min(dots, this.idleDots());
+      if (idle > 0) {
+        this.skip(idle);
+        dots -= idle;
+      } else {
+        this.step();
+        dots--;
+      }
     }
-    for (let i = 0; i < dots; i++) this.step();
+    this.scheduleEvent();
+  }
+
+  private get position(): number {
+    return this.line * DOTS_PER_LINE + this.dot;
+  }
+
+  private scheduleEvent(): void {
+    const { position } = this;
+    if (position <= this.vblankStart) {
+      this.dotsToEvent = this.vblankStart - position + 1;
+    } else if (position <= this.vblankEnd) {
+      this.dotsToEvent = this.vblankEnd - position + 1;
+    } else {
+      // One dot may get dropped on the way. Being early is harmless: the rest is scheduled again.
+      this.dotsToEvent = this.timing.scanlines * DOTS_PER_LINE - position + this.vblankStart;
+    }
+  }
+
+  /** How many dots from here on do nothing at all: most of the time between two pictures. */
+  private idleDots(): number {
+    if (this.line < SCREEN_HEIGHT) return 0;
+    const { position } = this;
+    if (position <= this.vblankStart) return this.vblankStart - position;
+    return Math.max(0, this.vblankEnd - position);
+  }
+
+  private skip(dots: number): void {
+    const position = this.position + dots;
+    this.line = Math.floor(position / DOTS_PER_LINE);
+    this.dot = position % DOTS_PER_LINE;
   }
 
   private step(): void {
     const { line, dot } = this;
     if (line < SCREEN_HEIGHT) {
       if (this.rendering) this.renderDot(line, dot);
-      else if (this.videoEnabled && dot >= 1 && dot <= SCREEN_WIDTH) this.drawBackdrop(line, dot - 1);
+      else if (this.videoEnabled && dot >= 1 && dot <= SCREEN_WIDTH) {
+        this.frame[line * SCREEN_WIDTH + dot - 1] = this.pixels[this.backdropEntry];
+      }
     } else if (line === this.preRenderLine) {
       if (dot === 1) {
         this.status = 0;
@@ -140,11 +214,11 @@ export class Ppu {
     this.suppressVblank = false;
     this.updateNmi();
     this.oddFrame = !this.oddFrame;
-    this.frameCount++;
     // Leave nothing of this picture behind for the next one.
     this.foundCount = 0;
     this.overflowDot = 0;
     this.clearSpriteLine();
+    this.onFrame();
   }
 
   private updateNmi(): void {
@@ -154,6 +228,7 @@ export class Ppu {
   // --- Registers ---
 
   readRegister(register: number): number {
+    this.catchUp();
     switch (register) {
       case 2:
         this.latch = this.readStatus() | (this.latch & 0x1f);
@@ -169,6 +244,7 @@ export class Ppu {
   }
 
   writeRegister(register: number, value: number): void {
+    this.catchUp();
     this.latch = value;
     switch (register) {
       case 0:
@@ -179,6 +255,7 @@ export class Ppu {
       case 1:
         this.mask = value;
         this.rendering = (value & (MASK_BACKGROUND | MASK_SPRITES)) !== 0;
+        for (let entry = 0; entry < 0x20; entry++) this.updatePixel(entry);
         break;
       case 3:
         this.oamAddr = value;
@@ -281,7 +358,11 @@ export class Ppu {
     } else if (addr < 0x3f00) {
       this.vram[this.mapper.nametables[(addr >> 10) & 3] + (addr & 0x3ff)] = value;
     } else {
-      this.palette[paletteIndex(addr & 0x1f)] = value & 0x3f;
+      const entry = paletteIndex(addr & 0x1f);
+      this.palette[entry] = value & 0x3f;
+      this.updatePixel(entry);
+      // Entries 0, 4, 8 and 12 also show up 16 entries later.
+      if ((entry & 0x13) === 0) this.updatePixel(entry | 0x10);
     }
   }
 
@@ -290,7 +371,88 @@ export class Ppu {
     return this.mask & MASK_GREYSCALE ? color & 0x30 : color;
   }
 
-  // --- Rendering ---
+  private updatePixel(entry: number): void {
+    this.pixels[entry] = this.paletteColor(entry) | ((this.mask & 0xe0) << 1);
+  }
+
+  // --- Rendering a whole line at once ---
+
+  /** The same as `renderDot` for dots 0-340 of a visible line. */
+  private renderLine(line: number): void {
+    const { mask } = this;
+    const zeroMayHit =
+      this.hasSpriteZero &&
+      (this.status & STATUS_SPRITE0_HIT) === 0 &&
+      (mask & (MASK_BACKGROUND | MASK_SPRITES)) === (MASK_BACKGROUND | MASK_SPRITES);
+    // When nobody looks at the background, the end of the line is all that matters for the next one.
+    if (this.videoEnabled || zeroMayHit) {
+      this.fetchBackgroundLine();
+      if (zeroMayHit) this.checkSpriteZero();
+      if (this.videoEnabled) this.composeLine(line);
+    }
+
+    this.findSprites(line);
+    if (this.overflowDot !== 0) this.status |= STATUS_OVERFLOW;
+    this.incrementY();
+    this.v = (this.v & ~SCROLL_X_BITS) | (this.t & SCROLL_X_BITS);
+    this.oamAddr = 0;
+    this.clearSpriteLine();
+    for (let slot = 0, count = this.foundCount; slot < count; slot++) this.fetchSprite(slot, line);
+    this.fetchTile();
+    this.fetchTile();
+  }
+
+  private fetchTile(): void {
+    this.fetchName();
+    this.fetchAttribute();
+    this.fetchPatternLow();
+    this.fetchPatternHigh();
+  }
+
+  private fetchBackgroundLine(): void {
+    const { tiles, backgroundLine } = this;
+    for (let x = 0; x < backgroundLine.length; x += 8) {
+      const tile = tiles[0];
+      if (tile === 0) {
+        backgroundLine.fill(0, x, x + 8);
+      } else {
+        for (let i = 0; i < 8; i++) backgroundLine[x + i] = (tile >>> (28 - i * 4)) & 0x0f;
+      }
+      this.fetchTile();
+    }
+    if ((this.mask & MASK_BACKGROUND) === 0) backgroundLine.fill(0);
+    else if ((this.mask & MASK_BACKGROUND_LEFT) === 0) backgroundLine.fill(0, this.fineX, this.fineX + 8);
+  }
+
+  private checkSpriteZero(): void {
+    const { spriteLine, backgroundLine, fineX } = this;
+    for (let x = this.mask & MASK_SPRITES_LEFT ? 0 : 8; x < SCREEN_WIDTH - 1; x++) {
+      if (spriteLine[x] & SPRITE_ZERO && backgroundLine[x + fineX] !== 0) {
+        this.status |= STATUS_SPRITE0_HIT;
+        return;
+      }
+    }
+  }
+
+  private composeLine(line: number): void {
+    const { frame, pixels, spriteLine, backgroundLine, fineX } = this;
+    const start = line * SCREEN_WIDTH;
+    for (let x = 0; x < SCREEN_WIDTH; x++) frame[start + x] = pixels[backgroundLine[x + fineX]];
+    if (!this.hasSprites || (this.mask & MASK_SPRITES) === 0) return;
+    for (let x = this.mask & MASK_SPRITES_LEFT ? 0 : 8; x < SCREEN_WIDTH; x++) {
+      const sprite = spriteLine[x];
+      if (sprite !== 0 && ((sprite & SPRITE_BEHIND) === 0 || backgroundLine[x + fineX] === 0)) {
+        frame[start + x] = pixels[0x10 | (sprite & 0x0f)];
+      }
+    }
+  }
+
+  private drawBackdropLine(line: number): void {
+    const start = line * SCREEN_WIDTH;
+    this.frame.fill(this.pixels[this.backdropEntry], start, start + SCREEN_WIDTH);
+  }
+
+  // --- Rendering dot by dot ---
 
   private renderDot(line: number, dot: number): void {
     if (dot === 0) return;
@@ -321,27 +483,40 @@ export class Ppu {
 
   /** Each tile takes 8 dots: name, attribute and two pattern bytes, 2 dots each. */
   private fetchBackground(dot: number): void {
-    const { v } = this;
     switch (dot & 7) {
-      case 2:
-        this.fetchedName = this.readNametable(v);
-        break;
-      case 4: {
-        const byte = this.readNametable((v & 0x0c00) | 0x03c0 | ((v >> 4) & 0x38) | ((v >> 2) & 0x07));
-        this.fetchedAttribute = (byte >> (((v >> 4) & 4) | (v & 2))) & 3;
-        break;
-      }
-      case 6:
-        this.fetchedLow = this.readPattern(this.backgroundPatternAddress());
-        break;
-      case 0: {
-        const high = this.readPattern(this.backgroundPatternAddress() | 8);
-        this.currentTile = this.nextTile;
-        this.nextTile = SPREAD[this.fetchedLow] | (SPREAD[high] << 1) | (this.fetchedAttribute * 0x44444444);
-        this.incrementX();
-        break;
-      }
+      case 2: this.fetchName(); break;
+      case 4: this.fetchAttribute(); break;
+      case 6: this.fetchPatternLow(); break;
+      case 0: this.fetchPatternHigh(); break;
     }
+  }
+
+  private fetchName(): void {
+    this.fetchedName = this.readNametable(this.v);
+  }
+
+  private fetchAttribute(): void {
+    const { v } = this;
+    const byte = this.readNametable((v & 0x0c00) | 0x03c0 | ((v >> 4) & 0x38) | ((v >> 2) & 0x07));
+    this.fetchedAttribute = (byte >> (((v >> 4) & 4) | (v & 2))) & 3;
+  }
+
+  private fetchPatternLow(): void {
+    this.fetchedLow = this.readPattern(this.backgroundPatternAddress());
+  }
+
+  /** The last fetch: puts the tile together and moves on to the next one. */
+  private fetchPatternHigh(): void {
+    const low = SPREAD[this.fetchedLow];
+    const high = SPREAD[this.readPattern(this.backgroundPatternAddress() | 8)];
+    // Transparent pixels stay 0: the palette number goes only where there is something to colour.
+    const opaque = low | high;
+    let tile = low | (high << 1);
+    if (this.fetchedAttribute & 1) tile |= opaque << 2;
+    if (this.fetchedAttribute & 2) tile |= opaque << 3;
+    this.tiles[0] = this.tiles[1];
+    this.tiles[1] = tile;
+    this.incrementX();
   }
 
   private backgroundPatternAddress(): number {
@@ -371,9 +546,7 @@ export class Ppu {
     let background = 0;
     if (mask & MASK_BACKGROUND && (x >= 8 || mask & MASK_BACKGROUND_LEFT)) {
       const column = (x & 7) + this.fineX;
-      background =
-        column < 8 ? (this.currentTile >>> (28 - column * 4)) & 0x0f : (this.nextTile >>> (60 - column * 4)) & 0x0f;
-      if ((background & 3) === 0) background = 0;
+      background = (this.tiles[column >> 3] >>> (28 - (column & 7) * 4)) & 0x0f;
     }
 
     let color = background;
@@ -385,16 +558,12 @@ export class Ppu {
       }
     }
 
-    if (this.videoEnabled) this.putPixel(line, x, color);
+    if (this.videoEnabled) this.frame[line * SCREEN_WIDTH + x] = this.pixels[color];
   }
 
   /** With rendering off the screen shows one colour, normally entry 0. */
-  private drawBackdrop(line: number, x: number): void {
-    this.putPixel(line, x, (this.v & 0x3f00) === 0x3f00 ? this.v & 0x1f : 0);
-  }
-
-  private putPixel(line: number, x: number, entry: number): void {
-    this.frame[line * SCREEN_WIDTH + x] = this.paletteColor(entry) | ((this.mask & 0xe0) << 1);
+  private get backdropEntry(): number {
+    return (this.v & 0x3f00) === 0x3f00 ? this.v & 0x1f : 0;
   }
 
   // --- Sprites ---
