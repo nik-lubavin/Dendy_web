@@ -1,0 +1,7 @@
+.cursor/
+node_modules/
+dist/
+rom/
+tests/roms/
+*.nes
+.DS_Store
