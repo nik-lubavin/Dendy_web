@@ -51,6 +51,7 @@ export function parseRom(file: Uint8Array): Rom {
   }
 
   if (prgSize === 0) throw new RomFormatError('The ROM has no program code');
+  if (chrSize === 0 && chrRamSize === 0) throw new RomFormatError('The ROM has no graphics memory');
 
   const prgStart = HEADER_SIZE + (flags6 & 0x04 ? TRAINER_SIZE : 0);
   const chrStart = prgStart + prgSize;

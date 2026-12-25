@@ -1,25 +1,30 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
+import { Nes } from '../src/core/nes.ts';
 import { parseRom } from '../src/core/rom.ts';
 import { extractRom } from '../src/web/rom-file.ts';
 import { findGame } from './helpers/files.ts';
-import { createMachine } from './helpers/machine.ts';
 
 const game = findGame('Contra (USA).zip');
 
-test.skipIf(!game)('Contra runs its attract mode without the PPU', async () => {
+test.skipIf(!game)('Contra runs its attract mode', { timeout: 30_000 }, async () => {
   const file = await extractRom(new Uint8Array(readFileSync(game!)));
   expect(parseRom(file)).toMatchObject({ mapper: 2, submapper: 2, mirroring: 'vertical', chrRamSize: 0x2000 });
 
-  const { cpu, devices, mapper } = createMachine(file);
-  const nmiHandler = mapper.cpuRead(0xfffa, 0) | (mapper.cpuRead(0xfffb, 0) << 8);
-  let handled = 0;
-  while (devices.frames < 1800) {
-    cpu.step();
-    if (cpu.jammed) expect.fail(`CPU jammed at $${cpu.pc.toString(16)} on frame ${devices.frames}`);
-    if (cpu.pc === nmiHandler) handled++;
+  const nes = new Nes(file);
+  const seen = new Set<number>();
+  for (let frame = 0; frame < 1800; frame++) {
+    nes.runFrame(0, 0, { video: true });
+    if (nes.cpu.jammed) expect.fail(`CPU jammed at $${nes.cpu.pc.toString(16)} on frame ${frame}`);
+    if (frame % 60 === 0) seen.add(hash(nes.frame));
   }
 
-  // The game does all its work in the NMI handler, so a hang or a crash stops the count.
-  expect(handled).toBeGreaterThan(1700);
+  // Title, intro and demo levels: a hang would leave the same picture.
+  expect(seen.size).toBeGreaterThan(20);
 });
+
+function hash(pixels: Uint16Array): number {
+  let result = 0;
+  for (const pixel of pixels) result = (Math.imul(result, 31) + pixel) | 0;
+  return result;
+}

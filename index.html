@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Денди</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect y='3' width='16' height='10' rx='2' fill='%23e8e6e1'/><path d='M3 7h1V6h2v1h1v2H6v1H4V9H3z' fill='%2317181c'/><circle cx='11' cy='8' r='1.8' fill='%23e0483e'/></svg>"
+    />
+    <link rel="stylesheet" href="/src/web/style.css" />
+    <script type="module" src="/src/web/main.ts"></script>
+  </head>
+  <body>
+    <header>
+      <h1 id="title">Денди</h1>
+      <button id="pause" type="button">Пауза</button>
+      <label class="button">
+        <span class="when-idle">Выбрать ROM</span>
+        <span class="when-playing">Другой ROM</span>
+        <input id="file" type="file" accept=".nes,.zip" />
+      </label>
+    </header>
+    <p id="message" role="alert"></p>
+    <main>
+      <canvas id="screen" width="256" height="240"></canvas>
+      <p class="hint when-idle">Выберите файл игры .nes или .zip<br />или перетащите его сюда</p>
+    </main>
+    <footer>
+      <span><kbd>←</kbd> <kbd>↑</kbd> <kbd>↓</kbd> <kbd>→</kbd> движение</span>
+      <span><kbd>X</kbd> A</span>
+      <span><kbd>Z</kbd> B</span>
+      <span><kbd>Enter</kbd> Start</span>
+      <span><kbd>Shift</kbd> Select</span>
+    </footer>
+  </body>
+</html>

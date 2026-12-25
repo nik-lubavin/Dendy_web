@@ -8,6 +8,15 @@ const TARGET = join(import.meta.dirname, '../tests/roms');
 
 /** Path in the repository -> SHA-256. */
 const FILES: Record<string, string> = {
+  'blargg_ppu_tests_2005.09.15b/palette_ram.nes': '11c1de16c67795b247169819a34b9d4dd46165478d6de19d7cd6e7311e906a80',
+  'blargg_ppu_tests_2005.09.15b/sprite_ram.nes': '81275795ea64dfe22f05e35ef3316e6cf84eba40fc9538fc637a08bf263a3110',
+  'blargg_ppu_tests_2005.09.15b/vbl_clear_time.nes': '1a1d3ae8062ce0d4f1f3eafa35bf3c3e5df94fe198e7630a09678a60b03b73a0',
+  'blargg_ppu_tests_2005.09.15b/vram_access.nes': 'a0cde2a3c98d9f62afcba62d4e8f4f4228574ff96ce96fbfdc777e1393c16ee6',
+  'branch_timing_tests/1.Branch_Basics.nes': '7b69e3044eaeb86317147a900d1f4a467b666f59d375ec1ba6658233f23786cd',
+  'branch_timing_tests/2.Backward_Branch.nes': 'f7966e9b86b04b4adb987439a442e926e9cfe6bb71436dd5dd56f41f9eb029a4',
+  'branch_timing_tests/3.Forward_Branch.nes': 'd0fbc6b1899bc948172c45f37a981eb0dade212d7e807cc56efedae93d6f9c9b',
+  'cpu_dummy_writes/cpu_dummy_writes_oam.nes': '7c1d71a38b2e873d0874add8b823ff39b99151bb29f50096d8021787020c566c',
+  'cpu_dummy_writes/cpu_dummy_writes_ppumem.nes': 'f59ac329f4872277ccbeff9dd595b901d861af8d53e8a43dcca93bb86752a6b3',
   'instr_test-v5/rom_singles/01-basics.nes': '4dd1cdd406bc3f747972e7da314ce8ca89321eb7a836c1ced569ee54ae44a384',
   'instr_test-v5/rom_singles/02-implied.nes': '1c4d4fa130cf6feebc072543a5cd3627ae71063b56b08642bf43e9a6c6f44996',
   'instr_test-v5/rom_singles/03-immediate.nes': '6f7ad8ff31c762c37deaee0f323df03eb94025cf1f3b0343ebe6fe567da0e943',
@@ -24,16 +33,52 @@ const FILES: Record<string, string> = {
   'instr_test-v5/rom_singles/14-rti.nes': 'f084b00605be1840946b53935032581e68abe1bb24479942751cfe46ddfcb280',
   'instr_test-v5/rom_singles/15-brk.nes': 'da7ae9a191c4483b540771e15b1f6f18df68f1d1ecd717b59ea8b1ee3596ec3e',
   'instr_test-v5/rom_singles/16-special.nes': '7d03410b61784e49920901e84b00a4f31a19078391f20005c6fac9036d2190f7',
+  'oam_read/oam_read.nes': 'f298973dabeb61ca35007445f7a615f77e87703c958c870986af83b1aabde926',
+  'oam_stress/oam_stress.nes': '95882d72a7acabe928fd277e3b3e0372f21ef3d41e36d7d8fb17fc017a356f70',
   'other/nestest.log': '442c4dd5539c7e88b3fd73c7b732a7eadbd22b47c2cd9e58397ef147f64f6f8f',
   'other/nestest.nes': 'f67d55fd6b3cf0bad1cc85f1df0d739c65b53e79cecb7fea8f77ec0eadab0004',
+  'ppu_open_bus/ppu_open_bus.nes': 'd4208a3ff6340532dd0fced7f9d408d5b6585853a0ddc9c1f64ee1722ef08e67',
+  'ppu_vbl_nmi/rom_singles/01-vbl_basics.nes': '06aea5af4edab4e3141c939cd5ac9936f8758203b25dcaf84ae1a09db49e024a',
+  'ppu_vbl_nmi/rom_singles/02-vbl_set_time.nes': 'dd98856130078844e3aa4bd95a9be8ab501ea84c089f1d8ad49a1b20af4b3a80',
+  'ppu_vbl_nmi/rom_singles/03-vbl_clear_time.nes': '787fdaa4dd6c5b6df5f4308fb6d55b57e2c2f69bd5ecdf8ad5c69735db4fcc72',
+  'ppu_vbl_nmi/rom_singles/04-nmi_control.nes': '84722c75b896c47c8642f83220230fe14f0a31e55e26ecb83c400e6a26d91b32',
+  'ppu_vbl_nmi/rom_singles/05-nmi_timing.nes': '72e515d689d7404ae5779b8c9c4c7b3563a755a94bd44864516f1b03df044482',
+  'ppu_vbl_nmi/rom_singles/06-suppression.nes': '811dd5997bbf48c2e5687ab06845f17ea76b2be472786596c334137582cc72aa',
+  'ppu_vbl_nmi/rom_singles/07-nmi_on_timing.nes': '1ed154363660b5775b112ae63ce9bb4e400ebde2afef4d0ac12fc433efda3702',
+  'ppu_vbl_nmi/rom_singles/08-nmi_off_timing.nes': '1d2a4093091c8e58a7f99d6a3531bbc6346b52cfc59bcb17ca04c1f2376cf2fc',
+  'ppu_vbl_nmi/rom_singles/09-even_odd_frames.nes': '1ac04283021ddd9294cc74ee709c55e20a350dc4815c15a8a93b3654837e858d',
+  'ppu_vbl_nmi/rom_singles/10-even_odd_timing.nes': '7217d2d172ce11ad45c4da40c2f22201cf0eb758bc2cd8dd39d2cf0a7d4ca83e',
+  'sprite_hit_tests_2005.10.05/01.basics.nes': '51819e8e502bd88fe3b7244198a074dbeef2e848f66c587be04b04f1f0d4bb52',
+  'sprite_hit_tests_2005.10.05/02.alignment.nes': '125bbb3ce1e67370f1f4559c2ad3221e52a3e98880b9789400292b5f3a8b39e6',
+  'sprite_hit_tests_2005.10.05/03.corners.nes': '9dd57776bc6267fe6183c5521d67cbe3fccc6662ae545eb2c419949bf39644d3',
+  'sprite_hit_tests_2005.10.05/04.flip.nes': '5f7142bddb51b7577f93fa22f9f668efebbeea00346d7255089e1863acb9d46a',
+  'sprite_hit_tests_2005.10.05/05.left_clip.nes': '69b329658c17b953f149c2f0de77eb272089df22c815bd2fd3d6f43206791c13',
+  'sprite_hit_tests_2005.10.05/06.right_edge.nes': '8e6653fcb869e06873e29e5e4423122ea72ba0bf38f3ba9e39f471420db759a4',
+  'sprite_hit_tests_2005.10.05/07.screen_bottom.nes': '05849956f80267838c5b6556310266b794078a4300841cbb36339fd141905a0b',
+  'sprite_hit_tests_2005.10.05/08.double_height.nes': '127fd966b6b32d6d88a53c5f59d7e938827783c9ad056091f119be1c4ab21c71',
+  'sprite_hit_tests_2005.10.05/09.timing_basics.nes': '311698c717e50150edd0b5fd0016c41de686463205c20efb5630d6adb90859fd',
+  'sprite_hit_tests_2005.10.05/10.timing_order.nes': '0f36bc07bfe51c416e3cc1a5231053572aa6b15aa60e6d2fd0568be49b6dc2e9',
+  'sprite_hit_tests_2005.10.05/11.edge_timing.nes': '5a7c121f6e76617be88a0a7035c0e402293be5c685c95b97190a8d70835736ab',
+  'sprite_overflow_tests/1.Basics.nes': '1a6782f63ccb3a3dd1aa6a24272036c9c3aa232c2d1ff0b21e872741a3ee4fe2',
+  'sprite_overflow_tests/2.Details.nes': '6405a7ff1042fe7a50d9bfe521e43460a3251799425bd3e1863b29b67e7cd587',
+  'sprite_overflow_tests/3.Timing.nes': '2252ec8fc35932b408f409ef9b6863edf084aa871fc10ad180b0ac4c2468ef8c',
+  'sprite_overflow_tests/4.Obscure.nes': 'aebf2199344321465ae0d8dcd81f6c528c7f661f31f1814711365b4e573a8263',
+  'sprite_overflow_tests/5.Emulator.nes': 'cf994454219696de82794f0b84f2bd63458444d12a1171c85bba8697ab94acb4',
+  'vbl_nmi_timing/1.frame_basics.nes': '719bf4b4ea9022aad4216b159f59846ea57f98c8bddc5069b70286f5b810e998',
+  'vbl_nmi_timing/2.vbl_timing.nes': '39231f002784b62e5d0ab67735855198b6b62c6c6ef06b0549333cd818879fb2',
+  'vbl_nmi_timing/3.even_odd_frames.nes': '268d5e305ab73a29ff524906f92db7da1944763ea3de464e14a44c5b4199049e',
+  'vbl_nmi_timing/4.vbl_clear_timing.nes': '8552a65de49b677cdf7fd419f5ac51f96766786e1e1442f6f9d62c87f4c15c2c',
+  'vbl_nmi_timing/5.nmi_suppression.nes': '059c8df6a9b41a95e827608f1c0edb496b763e0c2b861f22614f5f228f1e10aa',
+  'vbl_nmi_timing/6.nmi_disable.nes': '4573dcff3c57351b0e6ce76d86334586ba3d1cd6d4f9ec014887e94912f543cf',
+  'vbl_nmi_timing/7.nmi_timing.nes': '26a2475828ef9ebd6178129f530a8aaa6f9f1ddd493616f1524d8323d6e56a4c',
 };
 
 const sha256 = (data: Uint8Array) => createHash('sha256').update(data).digest('hex');
 
-for (const [path, expected] of Object.entries(FILES)) {
+async function download([path, expected]: [string, string]): Promise<void> {
   const target = join(TARGET, path);
   const existing = await readFile(target).catch(() => null);
-  if (existing && sha256(existing) === expected) continue;
+  if (existing && sha256(existing) === expected) return;
 
   const response = await fetch(`${SOURCE}/${path}`);
   if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`);
@@ -44,4 +89,12 @@ for (const [path, expected] of Object.entries(FILES)) {
   await writeFile(target, data);
   console.log(`downloaded ${path}`);
 }
+
+const PARALLEL_DOWNLOADS = 8;
+const queue = Object.entries(FILES);
+await Promise.all(
+  Array.from({ length: PARALLEL_DOWNLOADS }, async () => {
+    for (let file = queue.pop(); file; file = queue.pop()) await download(file);
+  }),
+);
 console.log(`${Object.keys(FILES).length} test files ready`);

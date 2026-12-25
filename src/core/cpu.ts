@@ -15,6 +15,9 @@ const U = 0x20;
 const V = 0x40;
 const N = 0x80;
 
+const OAM_DMA = 0x4014;
+const OAM_DATA = 0x2004;
+
 const NMI_VECTOR = 0xfffa;
 const RESET_VECTOR = 0xfffc;
 const IRQ_VECTOR = 0xfffe;
@@ -45,6 +48,9 @@ export class Cpu {
   private irqPending = false;
   private prevIrqPending = false;
 
+  /** The page waiting to be copied to sprite memory, or -1. */
+  private dmaPage = -1;
+
   private readonly bus: CpuBus;
 
   constructor(bus: CpuBus) {
@@ -55,6 +61,7 @@ export class Cpu {
     this.jammed = false;
     this.nmiPending = this.prevNmiPending = this.prevNmiLine = false;
     this.irqPending = this.prevIrqPending = false;
+    this.dmaPage = -1;
     this.read(this.pc);
     this.read(this.pc);
     // Reset runs the interrupt sequence with writes disabled: SP moves, nothing is stored.
@@ -79,6 +86,12 @@ export class Cpu {
   // --- Bus access ---
 
   private read(addr: number): number {
+    // DMA can only stop the CPU on a read.
+    if (this.dmaPage >= 0) this.runOamDma(addr);
+    return this.readCycle(addr);
+  }
+
+  private readCycle(addr: number): number {
     this.cycles++;
     const value = this.bus.read(addr);
     this.pollInterrupts();
@@ -88,7 +101,17 @@ export class Cpu {
   private write(addr: number, value: number): void {
     this.cycles++;
     this.bus.write(addr, value);
+    if (addr === OAM_DMA) this.dmaPage = value;
     this.pollInterrupts();
+  }
+
+  /** Copies a page to sprite memory in 513 cycles, or 514 when it has to wait for a read cycle. */
+  private runOamDma(haltedAddr: number): void {
+    const base = this.dmaPage << 8;
+    this.dmaPage = -1;
+    this.readCycle(haltedAddr);
+    if (this.cycles & 1) this.readCycle(haltedAddr);
+    for (let i = 0; i < 0x100; i++) this.write(OAM_DATA, this.readCycle(base | i));
   }
 
   private pollInterrupts(): void {

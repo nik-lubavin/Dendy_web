@@ -1,26 +1,6 @@
 import { expect, test } from 'vitest';
-import { createMachine } from './helpers/machine.ts';
+import { runWithStatusByte } from './helpers/blargg.ts';
 import { readTestRom } from './helpers/files.ts';
-
-const RUNNING = 0x80;
-const MAX_FRAMES = 60 * 60;
-
-/** blargg's ROMs report through $6000: a status byte, a signature, then text. */
-function runBlargg(file: Uint8Array) {
-  const { cpu, devices, mapper } = createMachine(file);
-  const peek = (addr: number) => mapper.cpuRead(addr, 0);
-  const started = () => peek(0x6001) === 0xde && peek(0x6002) === 0xb0 && peek(0x6003) === 0x61;
-
-  while (!(started() && peek(0x6000) !== RUNNING)) {
-    if (cpu.jammed) throw new Error(`CPU jammed at $${cpu.pc.toString(16)}`);
-    if (devices.frames > MAX_FRAMES) throw new Error('The test ROM did not finish');
-    cpu.step();
-  }
-
-  let text = '';
-  for (let addr = 0x6004; peek(addr) !== 0; addr++) text += String.fromCharCode(peek(addr));
-  return { status: peek(0x6000), text: text.trim() };
-}
 
 test.each([
   '01-basics',
@@ -39,7 +19,7 @@ test.each([
   '14-rti',
   '15-brk',
   '16-special',
-])('blargg instr_test-v5: %s', (name) => {
-  const { status, text } = runBlargg(readTestRom(`instr_test-v5/rom_singles/${name}.nes`));
-  expect(status, text).toBe(0);
+])('instr_test-v5/rom_singles: %s', (name) => {
+  const { passed, details } = runWithStatusByte(readTestRom(`instr_test-v5/rom_singles/${name}.nes`));
+  expect(passed, details).toBe(true);
 });
