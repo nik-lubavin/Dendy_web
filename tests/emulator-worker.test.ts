@@ -235,6 +235,18 @@ test('the end of an old connection does not disturb the new one', async () => {
   expect(reports.at(-1)!.status).toBe('playing');
 });
 
+test('nothing is lost when the first message comes before the news that the channels are open', async () => {
+  const { hello } = await startMatch();
+  const { fast, reliable } = connect();
+  // This is what Chrome does now and then.
+  fast.readyState = reliable.readyState = 'open';
+  reliable.receive(encodeHello(hello));
+  reliable.onopen();
+  fast.onopen();
+  expect(reports.at(-1)!.status).toBe('playing');
+  expect(reliable.sent.filter((message) => decodeMatch(message)?.type === 'hello')).toHaveLength(1);
+});
+
 test('the other player hears about a pause', async () => {
   const { reliable } = await startMatch();
   send({ type: 'run', isRunning: false });

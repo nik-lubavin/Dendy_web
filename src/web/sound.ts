@@ -17,7 +17,7 @@ export class Sound {
     this.emulator = emulator;
   }
 
-  /** Has to follow a click or a key press: until then Chrome keeps pages silent. */
+  /** Chrome keeps the page silent until the first click or key press. After that the sound comes by itself. */
   start(): Promise<void> {
     this.resume();
     this.ready ??= this.load();
@@ -28,7 +28,7 @@ export class Sound {
     const context = new AudioContext({ sampleRate: SAMPLE_RATE, latencyHint: 'interactive' });
     this.context = context;
     context.onstatechange = () => this.reportState();
-    // Dropping a file on the page does not count as a click, so wait for the first one.
+    // Neither dropping a file on the page nor opening the last game counts as a click, so wait for the first one.
     for (const type of ['keydown', 'pointerdown']) addEventListener(type, () => this.resume());
 
     if (!context.audioWorklet) throw new Error('страница должна быть открыта по HTTPS');

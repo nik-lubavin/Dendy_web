@@ -2,6 +2,7 @@ import type { MatchReport } from '../netcode/match.ts';
 import { CODE, createCode, type Role } from '../netcode/signaling.ts';
 import { Emulator } from './emulator.ts';
 import { Keyboard } from './keyboard.ts';
+import { recallGame, rememberGame } from './last-game.ts';
 import { Room, type RoomStatus } from './room.ts';
 import { describeRoom } from './room-text.ts';
 import { Sound } from './sound.ts';
@@ -31,7 +32,8 @@ let pausedByUser = false;
 let isMuted = false;
 new Keyboard(window, isRunning, (pad) => emulator.setPad(pad));
 
-async function open(file: File): Promise<void> {
+/** Returns whether it is a game we can run. */
+async function open(file: File): Promise<boolean> {
   message.textContent = '';
   startSound();
   try {
@@ -39,13 +41,28 @@ async function open(file: File): Promise<void> {
     await emulator.load(new Uint8Array(await file.arrayBuffer()), name);
     title.textContent = name;
     play();
+    return true;
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     message.textContent = `Не получилось открыть «${file.name}»: ${reason}`;
+    return false;
   }
 }
 
-/** Choosing a game is what lets the page make sounds. Without sound the game is still playable. */
+/** Opens a file from the player and keeps it for the next visit. */
+async function choose(file: File): Promise<void> {
+  if (!(await open(file))) return;
+  // If it does not work, the player will have to choose again next time, as they just did.
+  await rememberGame(file).catch((error: unknown) => console.error(error));
+}
+
+async function openLastGame(): Promise<void> {
+  const file = await recallGame();
+  // The player may have been faster.
+  if (file && !hasGame) await open(file);
+}
+
+/** Without sound the game is still playable. */
 function startSound(): void {
   sound.start().catch((error: unknown) => {
     console.error(error);
@@ -75,7 +92,7 @@ fileInput.addEventListener('change', () => {
   // Lets the same file be chosen again.
   fileInput.value = '';
   fileInput.blur();
-  if (file) void open(file);
+  if (file) void choose(file);
 });
 
 pauseButton.addEventListener('click', () => {
@@ -113,7 +130,7 @@ document.addEventListener('drop', (event) => {
   event.preventDefault();
   document.body.classList.remove('dragging');
   const file = event.dataTransfer?.files[0];
-  if (file) void open(file);
+  if (file) void choose(file);
 });
 
 // --- Playing with a friend ---
@@ -199,3 +216,4 @@ leaveButton.addEventListener('click', () => {
 addEventListener('hashchange', () => location.reload());
 
 enterFromLink();
+openLastGame().catch((error: unknown) => console.error(error));

@@ -9,18 +9,27 @@ export class ChannelTransport implements Transport {
   private readonly fast: RTCDataChannel;
   private readonly reliable: RTCDataChannel;
 
-  /** `onOpen` is called when both channels can send, `onClose` when one of them no longer can. */
+  /**
+   * `onOpen` is called once, and no reliable message is passed on before it. The fast channel may open slightly
+   * later, but there messages can get lost anyway. `onClose` is called when one of the channels can no longer send.
+   */
   constructor(fast: RTCDataChannel, reliable: RTCDataChannel, onOpen: () => void, onClose: () => void) {
     this.fast = fast;
     this.reliable = reliable;
     for (const channel of [fast, reliable]) {
       channel.binaryType = 'arraybuffer';
       channel.onmessage = ({ data }: MessageEvent<ArrayBuffer>) => this.onMessage(new Uint8Array(data));
-      channel.onopen = () => {
-        if (fast.readyState === 'open' && reliable.readyState === 'open') onOpen();
-      };
       channel.onclose = onClose;
     }
+    // In a worker, Chrome sometimes delivers the first messages before it says that the channel is open.
+    const early: ArrayBuffer[] = [];
+    const receive = reliable.onmessage;
+    reliable.onmessage = ({ data }: MessageEvent<ArrayBuffer>) => early.push(data);
+    reliable.onopen = () => {
+      reliable.onmessage = receive;
+      onOpen();
+      for (const data of early) this.onMessage(new Uint8Array(data));
+    };
   }
 
   send(message: Uint8Array): void {
