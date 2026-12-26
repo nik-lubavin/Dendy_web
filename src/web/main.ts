@@ -3,8 +3,9 @@ import { CODE, createCode, type Role } from '../netcode/signaling.ts';
 import { Emulator } from './emulator.ts';
 import { Keyboard } from './keyboard.ts';
 import { recallGame, rememberGame } from './last-game.ts';
+import { cleanName } from './player-name.ts';
 import { Room, type RoomStatus } from './room.ts';
-import { describeRoom } from './room-text.ts';
+import { describeOther, describeRoom } from './room-text.ts';
 import { Sound } from './sound.ts';
 
 function find<T extends HTMLElement>(id: string): T {
@@ -20,7 +21,10 @@ const volumeInput = find<HTMLInputElement>('volume');
 const inviteButton = find<HTMLButtonElement>('invite');
 const copyButton = find<HTMLButtonElement>('copy');
 const leaveButton = find<HTMLButtonElement>('leave');
+const nameInput = find<HTMLInputElement>('player-name');
 const roomPanel = find('room');
+const roomCode = find('room-code');
+const players = find('players');
 const roomStatus = find('room-status');
 const message = find('message');
 const title = find('title');
@@ -135,6 +139,28 @@ document.addEventListener('drop', (event) => {
   if (file) void choose(file);
 });
 
+// --- The name of the player ---
+
+/** Stays in the browser, like the last game. */
+const PLAYER_NAME = 'player-name';
+
+nameInput.value = cleanName(localStorage.getItem(PLAYER_NAME));
+
+nameInput.addEventListener('focus', () => nameInput.select());
+
+nameInput.addEventListener('keydown', (event) => {
+  // Otherwise the game would take the letters for its buttons.
+  event.stopPropagation();
+  if (event.key === 'Enter') nameInput.blur();
+});
+
+nameInput.addEventListener('change', () => {
+  nameInput.value = cleanName(nameInput.value);
+  localStorage.setItem(PLAYER_NAME, nameInput.value);
+  room?.setName(nameInput.value);
+  showRoom();
+});
+
 // --- Playing with a friend ---
 
 /** Remembers, until the tab is closed, which room we have opened: after a reload we are its host again. */
@@ -146,11 +172,16 @@ let room: Room | null = null;
 let isHost = false;
 let status: RoomStatus = 'entering';
 let report = NOBODY;
+let other: { isPresent: boolean; name: string | null } = { isPresent: false, name: null };
 
 function enterRoom(code: string, wish: Role): void {
-  room = new Room(code, wish, {
+  room = new Room(code, wish, nameInput.value, {
     onStatus: (next) => {
       status = next;
+      showRoom();
+    },
+    onOther: (isPresent, name) => {
+      other = { isPresent, name };
       showRoom();
     },
     onRole: (role) => {
@@ -164,6 +195,8 @@ function enterRoom(code: string, wish: Role): void {
   status = 'entering';
   isHost = wish === 'host';
   report = NOBODY;
+  other = { isPresent: false, name: null };
+  roomCode.textContent = code;
   showRoom();
 }
 
@@ -176,8 +209,17 @@ function showRoom(): void {
   roomPanel.hidden = !room;
   inviteButton.hidden = !!room;
   if (!room) return;
-  roomStatus.textContent = describeRoom(status, report, isHost);
-  copyButton.hidden = status !== 'alone';
+  // They may lose the room for a moment and play on.
+  const isPresent = other.isPresent || report.status === 'playing';
+  roomStatus.textContent = describeRoom(status, isPresent, report, isHost);
+  // Until we are in, we know neither our place nor who else is there.
+  players.hidden = status === 'entering' || status === 'offline' || status === 'full';
+  const me = { presence: 'connected', text: `${nameInput.value} (вы)` };
+  const friend = describeOther(status, isPresent, other.name);
+  for (const [i, { presence, text }] of (isHost ? [me, friend] : [friend, me]).entries()) {
+    players.children[i].className = presence;
+    players.children[i].textContent = text;
+  }
 }
 
 function enterFromLink(): void {
@@ -199,11 +241,11 @@ inviteButton.addEventListener('click', () => {
 copyButton.addEventListener('click', async () => {
   try {
     await navigator.clipboard.writeText(location.href);
-    copyButton.textContent = 'Скопировано';
+    copyButton.classList.add('copied');
+    setTimeout(() => copyButton.classList.remove('copied'), 2000);
   } catch {
-    copyButton.textContent = 'Скопируйте адрес страницы';
+    message.textContent = 'Не получилось скопировать ссылку. Скопируйте адрес страницы, это она и есть';
   }
-  setTimeout(() => (copyButton.textContent = 'Скопировать ссылку'), 2000);
 });
 
 leaveButton.addEventListener('click', () => {

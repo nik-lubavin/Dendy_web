@@ -1,4 +1,5 @@
 import { createCode, type IceServer, PING, PONG, type Role, ROOM_IS_FULL, type RoomMessage } from '../netcode/signaling.ts';
+import { cleanName } from './player-name.ts';
 
 const PING_INTERVAL = 30_000;
 /** Milliseconds before each next try to enter the room. The last one repeats. */
@@ -20,6 +21,8 @@ export type RoomStatus =
 
 export interface RoomEvents {
   onStatus(status: RoomStatus): void;
+  /** The other player has come, left or changed the name. The name stays after they leave, and is null before they come. */
+  onOther(isPresent: boolean, name: string | null): void;
   /** Always before the first `onChannels`. */
   onRole(role: Role): void;
   /** A new connection is being made. Its channels are not open yet. */
@@ -35,11 +38,14 @@ interface Connection {
   wasUp: boolean;
 }
 
-interface Signal {
+interface ConnectionSignal {
   connection: string;
   description?: RTCSessionDescriptionInit;
   candidate?: RTCIceCandidateInit;
 }
+
+/** What the two pages tell each other through the room. */
+type Signal = ConnectionSignal | { name: string };
 
 /**
  * Finds the other player through the room server and keeps a direct connection to them.
@@ -64,17 +70,27 @@ export class Room {
 
   /** The page of the other player, while it is in the room. */
   private other: string | null = null;
+  private name: string;
+  private otherName: string | null = null;
   private connection: Connection | null = null;
   /** Signals have to be handled one after another, and that takes time. */
   private signals = Promise.resolve();
   private lastStatus: RoomStatus = 'entering';
+  private lastOther: { isPresent: boolean; name: string | null } = { isPresent: false, name: null };
 
-  constructor(code: string, wish: Role, events: RoomEvents) {
+  constructor(code: string, wish: Role, name: string, events: RoomEvents) {
     this.code = code;
     this.role = wish;
+    this.name = name;
     this.events = events;
     this.pinger = setInterval(() => this.ping(), PING_INTERVAL);
     this.enter();
+  }
+
+  /** The other player sees it at once. */
+  setName(name: string): void {
+    this.name = name;
+    this.send({ name });
   }
 
   leave(): void {
@@ -150,7 +166,8 @@ export class Room {
         break;
       case 'signal': {
         const signal: Signal = JSON.parse(message.signal);
-        this.signals = this.signals.then(() => this.handle(signal)).catch((error: unknown) => console.error(error));
+        if ('name' in signal) this.otherName = cleanName(signal.name);
+        else this.signals = this.signals.then(() => this.handle(signal)).catch((error: unknown) => console.error(error));
         break;
       }
     }
@@ -161,6 +178,7 @@ export class Room {
 
   private meet(other: string): void {
     this.other = other;
+    this.send({ name: this.name });
     const { connection } = this;
     // They or we may have lost only the server.
     if (connection?.other === other && connection.peer.connectionState === 'connected') return;
@@ -204,12 +222,15 @@ export class Room {
     this.report();
   }
 
-  private signal({ id }: Connection, content: Omit<Signal, 'connection'>): void {
-    if (this.socket?.readyState !== WebSocket.OPEN) return;
-    this.socket.send(JSON.stringify({ connection: id, ...content } satisfies Signal));
+  private signal({ id }: Connection, content: Omit<ConnectionSignal, 'connection'>): void {
+    this.send({ connection: id, ...content });
   }
 
-  private async handle({ connection: id, description, candidate }: Signal): Promise<void> {
+  private send(signal: Signal): void {
+    if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(signal));
+  }
+
+  private async handle({ connection: id, description, candidate }: ConnectionSignal): Promise<void> {
     if (description?.type === 'offer' && this.role === 'guest' && this.other !== null) {
       const connection = this.connect(id, this.other);
       this.report();
@@ -237,9 +258,16 @@ export class Room {
   }
 
   private report(): void {
-    const { status } = this;
-    if (status === this.lastStatus) return;
-    this.lastStatus = status;
-    this.events.onStatus(status);
+    const { status, otherName: name } = this;
+    // Without the server we do not know who is in the room, but we still hear the other one directly.
+    const isPresent = this.other !== null || (this.problem !== null && status === 'connected');
+    if (isPresent !== this.lastOther.isPresent || name !== this.lastOther.name) {
+      this.lastOther = { isPresent, name };
+      this.events.onOther(isPresent, name);
+    }
+    if (status !== this.lastStatus) {
+      this.lastStatus = status;
+      this.events.onStatus(status);
+    }
   }
 }

@@ -26,15 +26,34 @@
         <input id="file" type="file" accept=".nes,.zip" />
       </label>
       <button id="pause" type="button">Пауза</button>
+      <label class="name">
+        Ваше имя:
+        <input id="player-name" type="text" maxlength="20" autocomplete="off" spellcheck="false" />
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="m4 20 1-5L16 4l4 4L9 19z" />
+        </svg>
+      </label>
       <button id="invite" type="button">Создать комнату</button>
       <section id="room" aria-label="Комната" hidden>
+        <div class="room-link">
+          <p>Текущая комната: <code id="room-code"></code></p>
+          <button id="copy" class="icon" type="button" title="Скопировать ссылку" aria-label="Скопировать ссылку">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path class="sheets" d="M9 9h11v11H9zM5 15H4V4h11v1" />
+              <path class="tick" d="m5 13 5 5L20 7" />
+            </svg>
+          </button>
+        </div>
+        <ol id="players" aria-live="polite">
+          <li></li>
+          <li></li>
+        </ol>
         <p id="room-status" role="status"></p>
-        <button id="copy" type="button" hidden>Скопировать ссылку</button>
         <button id="leave" type="button">Выйти из комнаты</button>
       </section>
       <p id="message" role="alert"></p>
       <div class="sound">
-        <button id="mute" type="button">
+        <button id="mute" class="icon" type="button">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path class="speaker" d="M4 9v6h4l5 4V5L8 9z" />
             <path class="waves" d="M16.5 9a4 4 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11" />

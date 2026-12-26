@@ -2,7 +2,8 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { MatchStatus } from '../src/netcode/match.ts';
 import { PING, PONG, type Role, ROOM_IS_FULL, type RoomMessage } from '../src/netcode/signaling.ts';
 import { Room, type RoomStatus } from '../src/web/room.ts';
-import { describeRoom } from '../src/web/room-text.ts';
+import { cleanName } from '../src/web/player-name.ts';
+import { describeOther, describeRoom } from '../src/web/room-text.ts';
 
 /** `Room` with the server and the direct connection played by the test. */
 class FakeSocket {
@@ -37,8 +38,13 @@ class FakeSocket {
     this.onclose({ code });
   }
 
+  /** About the direct connection. */
   get signals() {
-    return this.sent.filter((text) => text !== PING).map((text) => JSON.parse(text));
+    return this.sent.filter((text) => text !== PING && !text.includes('"name"')).map((text) => JSON.parse(text));
+  }
+
+  get names(): string[] {
+    return this.sent.filter((text) => text.includes('"name"')).map((text) => JSON.parse(text).name);
   }
 }
 
@@ -88,6 +94,7 @@ const iceServers = [{ urls: 'stun:example.test' }];
 let statuses: RoomStatus[];
 let roles: Role[];
 let channels: string[][];
+let others: [isPresent: boolean, name: string | null][];
 let room: Room;
 
 beforeEach(() => {
@@ -106,9 +113,10 @@ afterEach(() => {
 });
 
 function enter(role: Role, other: string | null = null): FakeSocket {
-  [statuses, roles, channels] = [[], [], []];
-  room = new Room('abcdefghij', role, {
+  [statuses, roles, channels, others] = [[], [], [], []];
+  room = new Room('abcdefghij', role, 'Коля', {
     onStatus: (status) => statuses.push(status),
+    onOther: (isPresent, name) => others.push([isPresent, name]),
     onRole: (next) => roles.push(next),
     onChannels: (fast, reliable) => channels.push([fast.label, reliable.label]),
   });
@@ -263,8 +271,52 @@ test('after leaving nothing happens any more', async () => {
   expect(statuses).toHaveLength(before);
 });
 
-test('after a match nobody is asked to invite the friend again', () => {
-  const describe = (status: MatchStatus) => describeRoom('alone', { status, otherGame: null }, true);
-  expect(describe('alone')).toMatch('Отправьте другу ссылку');
-  for (const status of ['lost', 'playing', 'other-paused'] as const) expect(describe(status)).toMatch('Друг вышел');
+test('the players know each other by name, before they are connected', async () => {
+  const server = enter('host');
+  expect(server.names).toEqual([]);
+  server.receive({ type: 'other-joined', other: 'one' });
+  expect(server.names).toEqual(['Коля']);
+  server.receive(signal({ name: '  Петя \n' }));
+  room.setName('Николай');
+  expect(server.names).toEqual(['Коля', 'Николай']);
+  server.receive(signal({ name: 'Пётр' }));
+  server.receive({ type: 'other-left' });
+  // The page of the friend is loaded again, and does not know us yet.
+  server.receive({ type: 'other-joined', other: 'two' });
+  expect(server.names.at(-1)).toBe('Николай');
+  expect(others).toEqual([[true, null], [true, 'Петя'], [true, 'Пётр'], [false, 'Пётр'], [true, 'Пётр']]);
+});
+
+test('without the server the other one is there as long as the connection is', async () => {
+  const server = await connectHost();
+  server.drop();
+  expect(others).toEqual([[true, null]]);
+  peer().become('disconnected');
+  expect(others.at(-1)).toEqual([false, null]);
+});
+
+test('any name can be shown', () => {
+  expect(cleanName('  Коля\t Л. ')).toBe('Коля Л.');
+  for (const nothing of [null, undefined, 7, {}, '', ' \n ']) expect(cleanName(nothing)).toBe('Игрок');
+  expect(cleanName('🎮'.repeat(50))).toBe('🎮'.repeat(20));
+});
+
+test('describes the other player', () => {
+  expect(describeOther('alone', false, null)).toEqual({ presence: 'away', text: 'Ждём второго игрока…' });
+  expect(describeOther('alone', false, 'Петя')).toEqual({ presence: 'away', text: 'Петя: нет в комнате' });
+  expect(describeOther('connecting', true, 'Петя')).toEqual({ presence: 'present', text: 'Петя: соединяемся…' });
+  expect(describeOther('unreachable', true, 'Петя')).toEqual({ presence: 'present', text: 'Петя: нет связи' });
+  expect(describeOther('connected', true, 'Петя')).toEqual({ presence: 'connected', text: 'Петя: на связи' });
+});
+
+test('tells when the friend has left in the middle of a match', () => {
+  const describe = (room: RoomStatus, isPresent: boolean, status: MatchStatus) =>
+    describeRoom(room, isPresent, { status, otherGame: null }, true);
+  expect(describe('alone', false, 'alone')).toBe('');
+  for (const status of ['lost', 'playing', 'other-paused'] as const) {
+    expect(describe('alone', false, status)).toMatch('Друг вышел');
+  }
+  // The connection has not noticed yet.
+  expect(describe('connected', false, 'other-paused')).toMatch('Друг вышел');
+  expect(describe('connected', true, 'other-paused')).toMatch('на паузу');
 });

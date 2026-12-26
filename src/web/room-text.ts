@@ -1,9 +1,26 @@
 import type { MatchReport } from '../netcode/match.ts';
 import type { RoomStatus } from './room.ts';
 
-/** What to tell the player about the room and the match in it. */
-export function describeRoom(status: RoomStatus, { status: match, otherGame }: MatchReport, isHost: boolean): string {
-  switch (status) {
+/** `present` means in the room, but not connected to us. */
+export type Presence = 'away' | 'present' | 'connected';
+
+/** One line about the other player. The name is null if they have never been here. */
+export function describeOther(status: RoomStatus, isPresent: boolean, name: string | null): { presence: Presence; text: string } {
+  if (!isPresent) return { presence: 'away', text: name === null ? 'Ждём второго игрока…' : `${name}: нет в комнате` };
+  const who = name ?? 'Игрок';
+  if (status === 'connected') return { presence: 'connected', text: `${who}: на связи` };
+  return { presence: 'present', text: status === 'connecting' ? `${who}: соединяемся…` : `${who}: нет связи` };
+}
+
+/** What to tell the player about the room and the match in it. Empty if the list of players says it all. */
+export function describeRoom(
+  status: RoomStatus,
+  isPresent: boolean,
+  { status: match, otherGame }: MatchReport,
+  isHost: boolean,
+): string {
+  // The room knows at once that somebody has closed the page. The connection takes seconds to notice.
+  switch (status === 'connected' && !isPresent ? 'alone' : status) {
     case 'entering':
       return 'Заходим в комнату…';
     case 'offline':
@@ -13,7 +30,7 @@ export function describeRoom(status: RoomStatus, { status: match, otherGame }: M
     case 'alone':
       // The match does not notice that somebody has closed the page.
       if (match !== 'alone') return 'Друг вышел. Ждём, пока вернётся…';
-      return isHost ? 'Отправьте другу ссылку и ждите его здесь' : 'Друга в комнате пока нет. Ждём…';
+      return '';
     case 'connecting':
       return 'Друг зашёл, соединяемся…';
     case 'unreachable':

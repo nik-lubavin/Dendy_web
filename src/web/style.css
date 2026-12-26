@@ -44,7 +44,6 @@ main {
 
 .hint {
   position: absolute;
-  margin: 0;
   color: var(--muted);
   text-align: center;
 }
@@ -123,11 +122,12 @@ button:focus-visible,
   margin-top: auto;
 }
 
-#mute {
+.icon {
+  flex: none;
   padding: 8px;
 }
 
-#mute svg {
+svg {
   display: block;
   width: 24px;
   fill: none;
@@ -142,7 +142,9 @@ button:focus-visible,
 }
 
 #mute.muted .waves,
-#mute:not(.muted) .cross {
+#mute:not(.muted) .cross,
+#copy.copied .sheets,
+#copy:not(.copied) .tick {
   display: none;
 }
 
@@ -170,6 +172,42 @@ button:focus-visible,
   opacity: 0;
 }
 
+/* Looks like text until it is needed. A click anywhere in the row starts editing. */
+.name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  cursor: text;
+}
+
+.name input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-overflow: ellipsis;
+}
+
+.name:hover input {
+  border-color: var(--line);
+}
+
+.name input:focus {
+  border-color: var(--accent);
+  outline: none;
+  background: var(--panel);
+}
+
+.name svg {
+  flex: none;
+  width: 18px;
+}
+
 #room:not([hidden]) {
   display: grid;
   gap: 8px;
@@ -178,17 +216,48 @@ button:focus-visible,
   border-radius: 6px;
 }
 
-#room-status {
+.room-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+p {
   margin: 0;
+}
+
+p:empty {
+  display: none;
+}
+
+#players {
+  margin: 0;
+  padding-left: 1.4em;
+  overflow-wrap: anywhere;
+}
+
+/* A light in front of each player. */
+#players li::before {
+  content: '';
+  display: inline-block;
+  width: 0.6em;
+  height: 0.6em;
+  margin-right: 0.5em;
+  border-radius: 50%;
+  background: var(--line);
+}
+
+#players .present::before {
+  background: #e0a83e;
+}
+
+#players .connected::before {
+  background: #62b55f;
 }
 
 #message {
-  margin: 0;
   color: #ff9b8f;
-}
-
-#message:empty {
-  display: none;
 }
 
 footer {
