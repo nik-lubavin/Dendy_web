@@ -1,5 +1,9 @@
+import type { MatchReport } from '../netcode/match.ts';
+import { CODE, createCode, type Role } from '../netcode/signaling.ts';
 import { Emulator } from './emulator.ts';
 import { Keyboard } from './keyboard.ts';
+import { Room, type RoomStatus } from './room.ts';
+import { describeRoom } from './room-text.ts';
 import { Sound } from './sound.ts';
 
 function find<T extends HTMLElement>(id: string): T {
@@ -12,10 +16,15 @@ const fileInput = find<HTMLInputElement>('file');
 const pauseButton = find<HTMLButtonElement>('pause');
 const muteButton = find<HTMLButtonElement>('mute');
 const volumeInput = find<HTMLInputElement>('volume');
+const inviteButton = find<HTMLButtonElement>('invite');
+const copyButton = find<HTMLButtonElement>('copy');
+const leaveButton = find<HTMLButtonElement>('leave');
+const roomPanel = find('room');
+const roomStatus = find('room-status');
 const message = find('message');
 const title = find('title');
 
-const emulator = new Emulator(find<HTMLCanvasElement>('screen'));
+const emulator = new Emulator(find<HTMLCanvasElement>('screen'), onReport);
 const sound = new Sound(emulator);
 let hasGame = false;
 let pausedByUser = false;
@@ -26,8 +35,9 @@ async function open(file: File): Promise<void> {
   message.textContent = '';
   startSound();
   try {
-    await emulator.load(new Uint8Array(await file.arrayBuffer()));
-    title.textContent = file.name.replace(/\.(nes|zip)$/i, '');
+    const name = file.name.replace(/\.(nes|zip)$/i, '');
+    await emulator.load(new Uint8Array(await file.arrayBuffer()), name);
+    title.textContent = name;
     play();
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
@@ -105,3 +115,87 @@ document.addEventListener('drop', (event) => {
   const file = event.dataTransfer?.files[0];
   if (file) void open(file);
 });
+
+// --- Playing with a friend ---
+
+/** Remembers, until the tab is closed, which room we have opened: after a reload we are its host again. */
+const OWN_ROOM = 'own-room';
+const LINK = /^#room=(.*)$/;
+const NOBODY: MatchReport = { status: 'alone', otherGame: null };
+
+let room: Room | null = null;
+let isHost = false;
+let status: RoomStatus = 'entering';
+let report = NOBODY;
+
+function enterRoom(code: string, wish: Role): void {
+  room = new Room(code, wish, {
+    onStatus: (next) => {
+      status = next;
+      showRoom();
+    },
+    onRole: (role) => {
+      isHost = role === 'host';
+      report = NOBODY;
+      emulator.join(isHost);
+      showRoom();
+    },
+    onChannels: (fast, reliable) => emulator.connect(fast, reliable),
+  });
+  status = 'entering';
+  isHost = wish === 'host';
+  report = NOBODY;
+  showRoom();
+}
+
+function onReport(next: MatchReport): void {
+  report = next;
+  showRoom();
+}
+
+function showRoom(): void {
+  roomPanel.hidden = !room;
+  inviteButton.hidden = !!room;
+  if (!room) return;
+  roomStatus.textContent = describeRoom(status, report, isHost);
+  copyButton.hidden = status !== 'alone';
+}
+
+function enterFromLink(): void {
+  const code = LINK.exec(location.hash)?.[1];
+  if (code === undefined) return;
+  if (CODE.test(code)) enterRoom(code, sessionStorage.getItem(OWN_ROOM) === code ? 'host' : 'guest');
+  else message.textContent = 'Ссылка на комнату неправильная. Попросите друга прислать её ещё раз';
+}
+
+inviteButton.addEventListener('click', () => {
+  message.textContent = '';
+  const code = createCode();
+  sessionStorage.setItem(OWN_ROOM, code);
+  // The address of the page is the link to the room.
+  history.replaceState(null, '', `#room=${code}`);
+  enterRoom(code, 'host');
+});
+
+copyButton.addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(location.href);
+    copyButton.textContent = 'Скопировано';
+  } catch {
+    copyButton.textContent = 'Скопируйте адрес страницы';
+  }
+  setTimeout(() => (copyButton.textContent = 'Скопировать ссылку'), 2000);
+});
+
+leaveButton.addEventListener('click', () => {
+  room?.leave();
+  room = null;
+  emulator.leave();
+  history.replaceState(null, '', location.pathname);
+  showRoom();
+});
+
+// Another link was opened in this tab.
+addEventListener('hashchange', () => location.reload());
+
+enterFromLink();

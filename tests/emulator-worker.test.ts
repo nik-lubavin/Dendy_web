@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, expect, type MockInstance, test, vi } from 'vitest';
 import { Button } from '../src/core/controllers.ts';
 import type { Nes } from '../src/core/nes.ts';
+import { decodeMatch, encodeHello, encodeSession, type HelloMessage, type StartMessage } from '../src/netcode/handshake.ts';
+import type { MatchReport } from '../src/netcode/match.ts';
 import type { EmulatorCommand } from '../src/web/emulator.ts';
 import { SAMPLE_RATE } from '../src/web/sound-feed.ts';
 import { buildPadRom } from './helpers/pad-rom.ts';
@@ -10,12 +12,17 @@ let refresh: FrameRequestCallback | null;
 let now: number;
 let pictures: number;
 let runFrame: MockInstance<Nes['runFrame']>;
+let reports: MatchReport[];
 const ports: MessagePort[] = [];
+const VERSION = 77;
 
 beforeEach(async () => {
   refresh = null;
   now = 0;
   pictures = 0;
+  reports = [];
+  vi.stubGlobal('__SHARED_CODE_VERSION__', VERSION);
+  vi.stubGlobal('postMessage', (report: MatchReport) => reports.push(report));
   vi.stubGlobal('requestAnimationFrame', (next: FrameRequestCallback) => ((refresh = next), 1));
   vi.stubGlobal('cancelAnimationFrame', () => (refresh = null));
   vi.spyOn(performance, 'now').mockImplementation(() => now);
@@ -50,7 +57,7 @@ function load(file: Uint8Array<ArrayBuffer>): Promise<string | null> {
   const { port1, port2 } = openChannel();
   return new Promise((resolve) => {
     port1.onmessage = ({ data }) => resolve(data);
-    send({ type: 'load', file, reply: port2 });
+    send({ type: 'load', file, name: 'Game', reply: port2 });
   });
 }
 
@@ -121,4 +128,117 @@ test('samples go to the sound card only while it can play them, and at the rate 
     runDisplay(1);
     expect((runFrame.mock.contexts.at(-1) as Nes).sampleRate).toBeGreaterThan(SAMPLE_RATE * 1.004);
   });
+});
+
+/** Our end of a data channel. What the worker sends is kept in `sent`. */
+class FakeChannel {
+  readyState = 'connecting';
+  bufferedAmount = 0;
+  sent: Uint8Array[] = [];
+  onopen = () => {};
+  onclose = () => {};
+  onmessage: (event: { data: ArrayBuffer }) => void = () => {};
+
+  open(): void {
+    this.readyState = 'open';
+    this.onopen();
+  }
+
+  close(): void {
+    this.readyState = 'closed';
+    this.onclose();
+  }
+
+  send(message: Uint8Array): void {
+    this.sent.push(message.slice());
+  }
+
+  receive(message: Uint8Array): void {
+    this.onmessage({ data: message.slice().buffer as ArrayBuffer });
+  }
+
+  /** The last message of a type. */
+  last<T>(type: string): T | undefined {
+    return this.sent.map(decodeMatch).filter((message) => message?.type === type).at(-1) as T | undefined;
+  }
+}
+
+function connect(): { fast: FakeChannel; reliable: FakeChannel } {
+  const [fast, reliable] = [new FakeChannel(), new FakeChannel()];
+  send({ type: 'connect', fast, reliable } as unknown as EmulatorCommand);
+  return { fast, reliable };
+}
+
+/** The host with a game that has been running for a while, and a guest with the same one. */
+async function startMatch() {
+  await load(buildPadRom());
+  send({ type: 'run', isRunning: true });
+  send({ type: 'join', isHost: true });
+  // The hash of the game takes a moment. Then the host goes on alone.
+  await vi.waitFor(() => {
+    runDisplay(1);
+    expect(pictures).toBe(5);
+  });
+  const channels = connect();
+  channels.fast.open();
+  expect(channels.reliable.sent).toEqual([]);
+  channels.reliable.open();
+  const hello = channels.reliable.last<HelloMessage>('hello')!;
+  channels.reliable.receive(encodeHello(hello));
+  return { ...channels, hello };
+}
+
+test('the host plays alone until there is a guest with the same game', async () => {
+  const { fast, reliable, hello } = await startMatch();
+  expect(hello).toMatchObject({ version: VERSION, game: { name: 'Game' } });
+  expect(reports.at(-1)).toEqual({ status: 'playing', otherGame: 'Game' });
+  expect(reliable.last<StartMessage>('start')!.state.length).toBeGreaterThan(2048);
+
+  // Nothing comes from the guest, so we can go only a few frames ahead. Then the picture stands still.
+  runFrame.mockClear();
+  runDisplay(30);
+  expect(runFrame.mock.calls.length).toBeGreaterThan(0);
+  expect(runFrame.mock.calls.length).toBeLessThan(15);
+  expect(fast.last('session')).toBeTruthy();
+});
+
+test('when the network does not keep up, input is not piled up', async () => {
+  const { fast } = await startMatch();
+  fast.bufferedAmount = 1e6;
+  fast.sent = [];
+  runDisplay(5);
+  expect(fast.sent).toEqual([]);
+});
+
+test('a lost connection stops the game, and leaving the room lets it go on for one', async () => {
+  const { reliable } = await startMatch();
+  runDisplay(2);
+  reliable.close();
+  expect(reports.at(-1)!.status).toBe('lost');
+  runFrame.mockClear();
+  runDisplay(5);
+  expect(runFrame).not.toHaveBeenCalled();
+  send({ type: 'leave' });
+  runDisplay(5);
+  expect(runFrame).toHaveBeenCalledTimes(5);
+});
+
+test('the end of an old connection does not disturb the new one', async () => {
+  const old = await startMatch();
+  const { fast, reliable } = connect();
+  fast.open();
+  reliable.open();
+  reliable.receive(encodeHello(old.hello));
+  old.fast.close();
+  old.reliable.close();
+  old.fast.receive(encodeSession(1, new Uint8Array(4)));
+  expect(reports.at(-1)!.status).toBe('playing');
+});
+
+test('the other player hears about a pause', async () => {
+  const { reliable } = await startMatch();
+  send({ type: 'run', isRunning: false });
+  expect(reliable.last('pause')).toMatchObject({ isPaused: true });
+  send({ type: 'run', isRunning: true });
+  expect(reliable.last('pause')).toMatchObject({ isPaused: false });
 });

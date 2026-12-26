@@ -7,12 +7,12 @@ const END_OF_DIRECTORY_SIZE = 22;
 const MAX_ROM_SIZE = 16 * 1024 * 1024;
 
 /** Accepts a .nes image as is, or takes the first .nes file out of a .zip. */
-export async function extractRom(file: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
+export async function extractRom(file: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
   const isZip = file[0] === 0x50 && file[1] === 0x4b;
   return isZip ? unzipRom(file) : file;
 }
 
-async function unzipRom(zip: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
+async function unzipRom(zip: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
   const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
   try {
     let entry = view.getUint32(findEndOfDirectory(view) + 16, true);
@@ -36,7 +36,11 @@ function findEndOfDirectory(view: DataView): number {
   throw new RomFormatError('The .zip archive is damaged');
 }
 
-async function readEntry(zip: Uint8Array<ArrayBuffer>, view: DataView, entry: number): Promise<Uint8Array> {
+async function readEntry(
+  zip: Uint8Array<ArrayBuffer>,
+  view: DataView,
+  entry: number,
+): Promise<Uint8Array<ArrayBuffer>> {
   const method = view.getUint16(entry + 10, true);
   const compressedSize = view.getUint32(entry + 20, true);
   const size = view.getUint32(entry + 24, true);
@@ -51,7 +55,7 @@ async function readEntry(zip: Uint8Array<ArrayBuffer>, view: DataView, entry: nu
   return inflate(data, size);
 }
 
-async function inflate(data: Uint8Array<ArrayBuffer>, size: number): Promise<Uint8Array> {
+async function inflate(data: Uint8Array<ArrayBuffer>, size: number): Promise<Uint8Array<ArrayBuffer>> {
   const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
   const reader = stream.getReader();
   const result = new Uint8Array(size);

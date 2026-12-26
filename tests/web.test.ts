@@ -80,6 +80,15 @@ describe('GameLoop', () => {
     expect(Math.abs(countFrames(refreshRate, 10) - 600)).toBeLessThanOrEqual(1);
   });
 
+  test('can run slower for a while', () => {
+    let frames = 0;
+    const loop = new GameLoop(60, () => frames++);
+    loop.start();
+    loop.speed = 0.9;
+    for (let i = 1; i <= 600; i++) callback!((i * 1000) / 60);
+    expect(Math.abs(frames - 540)).toBeLessThanOrEqual(1);
+  });
+
   test('tells how many frames are left before the display shows anything', () => {
     const left: number[] = [];
     new GameLoop(60, (framesLeft) => left.push(framesLeft)).start();

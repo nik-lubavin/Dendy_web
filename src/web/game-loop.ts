@@ -3,6 +3,8 @@ const MAX_FRAMES_BEHIND = 6;
 
 /** Calls `onFrame` at the console's own rate, whatever the refresh rate of the display. */
 export class GameLoop {
+  /** 1 is the console's own speed. */
+  speed = 1;
   private readonly frameTime: number;
   private readonly onFrame: (framesLeft: number) => void;
   private request = 0;
@@ -33,7 +35,7 @@ export class GameLoop {
 
   private readonly tick = (now: number): void => {
     this.request = requestAnimationFrame(this.tick);
-    this.owed += Math.max(0, now - this.lastTime) / this.frameTime;
+    this.owed += (Math.max(0, now - this.lastTime) / this.frameTime) * this.speed;
     this.lastTime = now;
     if (this.owed > MAX_FRAMES_BEHIND) this.owed = 1;
     while (this.owed >= 1) {

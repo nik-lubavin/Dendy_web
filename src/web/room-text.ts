@@ -1,0 +1,43 @@
+import type { MatchReport } from '../netcode/match.ts';
+import type { RoomStatus } from './room.ts';
+
+/** What to tell the player about the room and the match in it. */
+export function describeRoom(status: RoomStatus, { status: match, otherGame }: MatchReport, isHost: boolean): string {
+  switch (status) {
+    case 'entering':
+      return 'Заходим в комнату…';
+    case 'offline':
+      return 'Сервер комнат не отвечает, пробуем ещё раз…';
+    case 'full':
+      return 'В комнате уже двое. Ждём, пока освободится место…';
+    case 'alone':
+      // The match does not notice that somebody has closed the page.
+      if (match !== 'alone') return 'Друг вышел. Ждём, пока вернётся…';
+      return isHost ? 'Отправьте другу ссылку и ждите его здесь' : 'Друга в комнате пока нет. Ждём…';
+    case 'connecting':
+      return 'Друг зашёл, соединяемся…';
+    case 'unreachable':
+      return 'Не получилось соединиться: сеть одного из вас не пускает прямые соединения. Попробуйте другую, например раздачу с телефона';
+    case 'unstable':
+      return 'Связь с другом прервалась, ждём…';
+  }
+  switch (match) {
+    case 'alone':
+    case 'starting':
+      return 'Друг зашёл, соединяемся…';
+    case 'lost':
+      return 'Связь с другом потеряна. Ждём, пока вернётся…';
+    case 'different-version':
+      return 'У вас с другом разные версии страницы. Обновите её у обоих';
+    case 'choose-game':
+      return otherGame === null ? 'Друг на связи. Выберите одну и ту же игру' : `Друг выбрал «${otherGame}». Выберите такой же файл`;
+    case 'other-chooses':
+      return 'Друг на связи. Ждём, пока он выберет такой же файл…';
+    case 'different-game':
+      return `Файлы игры отличаются. У друга «${otherGame}», нужен точно такой же`;
+    case 'other-paused':
+      return 'Друг поставил игру на паузу';
+    case 'playing':
+      return isHost ? 'Играете вдвоём, вы первый игрок' : 'Играете вдвоём, вы второй игрок';
+  }
+}

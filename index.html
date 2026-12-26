@@ -17,6 +17,7 @@
       <input id="volume" type="range" min="0" max="1" step="0.05" value="1" aria-label="Громкость" />
       <button id="mute" type="button">Выключить звук</button>
       <button id="pause" type="button">Пауза</button>
+      <button id="invite" type="button">Играть с другом</button>
       <label class="button">
         <span class="when-idle">Выбрать ROM</span>
         <span class="when-playing">Другой ROM</span>
@@ -24,6 +25,11 @@
       </label>
     </header>
     <p id="message" role="alert"></p>
+    <section id="room" aria-label="Комната" hidden>
+      <span id="room-status" role="status"></span>
+      <button id="copy" type="button" hidden>Скопировать ссылку</button>
+      <button id="leave" type="button">Выйти из комнаты</button>
+    </section>
     <main>
       <canvas id="screen" width="256" height="240"></canvas>
       <p class="hint when-idle">Выберите файл игры .nes или .zip<br />или перетащите его сюда</p>
