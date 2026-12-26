@@ -115,10 +115,35 @@ button:focus-visible,
   outline-offset: 2px;
 }
 
+/* This and everything after it is at the bottom of the panel. */
 .sound {
   display: flex;
   align-items: center;
   gap: 12px;
+  margin-top: auto;
+}
+
+#mute {
+  padding: 8px;
+}
+
+#mute svg {
+  display: block;
+  width: 24px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+#mute .speaker {
+  fill: currentColor;
+}
+
+#mute.muted .waves,
+#mute:not(.muted) .cross {
+  display: none;
 }
 
 #volume {
@@ -126,6 +151,10 @@ button:focus-visible,
   min-width: 0;
   accent-color: var(--accent);
   cursor: pointer;
+}
+
+.muted + #volume {
+  accent-color: var(--muted);
 }
 
 #volume:focus-visible {
@@ -163,7 +192,6 @@ button:focus-visible,
 }
 
 footer {
-  margin-top: auto;
   color: var(--muted);
   font-size: 0.875rem;
 }

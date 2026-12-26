@@ -14,7 +14,9 @@
   <body>
     <main>
       <canvas id="screen" width="256" height="240"></canvas>
-      <p class="hint when-idle">Выберите файл игры .nes или .zip<br />или перетащите его сюда</p>
+      <p class="hint when-idle">
+        Выберите файл игры .nes или .zip<br />или перетащите его сюда
+      </p>
     </main>
     <aside>
       <h1 id="title">Денди</h1>
@@ -24,17 +26,31 @@
         <input id="file" type="file" accept=".nes,.zip" />
       </label>
       <button id="pause" type="button">Пауза</button>
-      <div class="sound">
-        <button id="mute" type="button">Выключить звук</button>
-        <input id="volume" type="range" min="0" max="1" step="0.05" value="1" aria-label="Громкость" />
-      </div>
-      <button id="invite" type="button">Играть с другом</button>
+      <button id="invite" type="button">Создать комнату</button>
       <section id="room" aria-label="Комната" hidden>
         <p id="room-status" role="status"></p>
         <button id="copy" type="button" hidden>Скопировать ссылку</button>
         <button id="leave" type="button">Выйти из комнаты</button>
       </section>
       <p id="message" role="alert"></p>
+      <div class="sound">
+        <button id="mute" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path class="speaker" d="M4 9v6h4l5 4V5L8 9z" />
+            <path class="waves" d="M16.5 9a4 4 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11" />
+            <path class="cross" d="m16.5 9.5 5 5m0-5-5 5" />
+          </svg>
+        </button>
+        <input
+          id="volume"
+          type="range"
+          min="0"
+          max="1"
+          step="0.05"
+          value="1"
+          aria-label="Громкость"
+        />
+      </div>
       <footer>
         <dl>
           <dt><kbd>←</kbd> <kbd>↑</kbd> <kbd>↓</kbd> <kbd>→</kbd></dt>

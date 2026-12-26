@@ -102,7 +102,9 @@ pauseButton.addEventListener('click', () => {
 
 function updateVolume(): void {
   sound.setVolume(isMuted ? 0 : volumeInput.valueAsNumber);
-  muteButton.textContent = isMuted ? 'Включить звук' : 'Выключить звук';
+  muteButton.classList.toggle('muted', isMuted);
+  // The button shows only an icon.
+  muteButton.title = muteButton.ariaLabel = isMuted ? 'Включить звук' : 'Выключить звук';
 }
 
 muteButton.addEventListener('click', () => {
