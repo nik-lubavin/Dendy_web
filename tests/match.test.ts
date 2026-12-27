@@ -142,18 +142,74 @@ test('different versions do not play', () => {
   expect(table.guest.status).toBe('different-version');
 });
 
-test('a pause is announced, also to somebody who comes later', () => {
-  const table = new Table();
-  const { host, guest } = table;
-  host.insert();
-  guest.insert();
-  host.match.setPaused(true);
-  table.connect();
-  table.play(30);
-  expect(guest.status).toBe('other-paused');
-  host.match.setPaused(false);
-  table.play(30);
-  expect(guest.status).toBe('playing');
+describe('the pause', () => {
+  function start() {
+    const table = new Table();
+    table.host.insert();
+    table.guest.insert();
+    table.connect();
+    table.play(100);
+    return table;
+  }
+  const statuses = ({ host, guest }: Table) => [host.status, guest.status];
+
+  test('can be set by either player and ended by the other', () => {
+    const table = start();
+    for (const [one, two] of [[table.host, table.guest], [table.guest, table.host]]) {
+      one.match.setPaused(true);
+      table.play(30);
+      expect(statuses(table)).toEqual(['paused', 'paused']);
+      expect(table.play(30)).toEqual([0, 0]);
+      two.match.setPaused(false);
+      table.play(30);
+      expect(statuses(table)).toEqual(['playing', 'playing']);
+      expect(Math.min(...table.play(100))).toBeGreaterThan(80);
+    }
+    table.settle();
+    expect([...table.host.desyncs, ...table.guest.desyncs]).toEqual([]);
+  });
+
+  test('ends up the same for both, whoever presses when', () => {
+    const table = start();
+    const random = createRandom(5);
+    const paused = [false, false];
+    for (let round = 0; round < 40; round++) {
+      // Often within the time a message takes, and at the same moment too.
+      for (let press = 0; press < 4; press++) {
+        for (const [i, { match }] of [table.host, table.guest].entries()) {
+          if (random(2) === 0) match.setPaused((paused[i] = !paused[i]));
+        }
+        table.play(random(4));
+      }
+      table.play(40);
+      const [host, guest] = statuses(table);
+      expect(guest).toBe(host);
+      paused.fill(host === 'paused');
+    }
+    for (const { match } of [table.host, table.guest]) match.setPaused(false);
+    table.play(100);
+    table.settle();
+  });
+
+  test('is there for somebody who comes later, or comes back', () => {
+    const table = new Table();
+    const { host, guest } = table;
+    host.insert();
+    guest.insert();
+    host.match.setPaused(true);
+    expect(table.play(10)).toEqual([0, 0]);
+    table.connect();
+    table.play(30);
+    expect(statuses(table)).toEqual(['paused', 'paused']);
+    guest.match.setPaused(false);
+    table.play(30);
+    expect(statuses(table)).toEqual(['playing', 'playing']);
+    guest.match.setPaused(true);
+    table.play(30);
+    table.connect();
+    table.play(30);
+    expect(statuses(table)).toEqual(['paused', 'paused']);
+  });
 });
 
 test('after a lost connection both wait, and then go on from the state of the host', () => {
@@ -217,7 +273,8 @@ describe('messages', () => {
     expect(decodeMatch(encodeHello({ version: 5, game: null }))).toEqual({ type: 'hello', version: 5, game: null });
     const start = { match: 200, inputDelay: 3, hash, state: Uint8Array.of(9, 8) };
     expect(decodeMatch(encodeStart(start))).toEqual({ type: 'start', ...start });
-    expect(decodeMatch(encodePause(true))).toEqual({ type: 'pause', isPaused: true });
+    const pause = { isPaused: true, change: 0xfedcba98 };
+    expect(decodeMatch(encodePause(pause))).toEqual({ type: 'pause', ...pause });
     expect(decodeMatch(encodeSession(255, Uint8Array.of(1, 2)))).toEqual({
       ...{ type: 'session', match: 255, message: Uint8Array.of(1, 2) },
     });

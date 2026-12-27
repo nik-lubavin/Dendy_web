@@ -1,9 +1,16 @@
 import { afterEach, beforeEach, expect, type MockInstance, test, vi } from 'vitest';
 import { Button } from '../src/core/controllers.ts';
 import type { Nes } from '../src/core/nes.ts';
-import { decodeMatch, encodeHello, encodeSession, type HelloMessage, type StartMessage } from '../src/netcode/handshake.ts';
+import {
+  decodeMatch,
+  encodeHello,
+  encodePause,
+  encodeSession,
+  type HelloMessage,
+  type StartMessage,
+} from '../src/netcode/handshake.ts';
 import type { MatchReport } from '../src/netcode/match.ts';
-import type { EmulatorCommand } from '../src/web/emulator.ts';
+import type { EmulatorCommand, EmulatorEvent } from '../src/web/emulator.ts';
 import { SAMPLE_RATE } from '../src/web/sound-feed.ts';
 import { buildPadRom } from './helpers/pad-rom.ts';
 
@@ -13,6 +20,7 @@ let now: number;
 let pictures: number;
 let runFrame: MockInstance<Nes['runFrame']>;
 let reports: MatchReport[];
+let pauses: boolean[];
 const ports: MessagePort[] = [];
 const VERSION = 77;
 
@@ -21,8 +29,12 @@ beforeEach(async () => {
   now = 0;
   pictures = 0;
   reports = [];
+  pauses = [];
   vi.stubGlobal('__SHARED_CODE_VERSION__', VERSION);
-  vi.stubGlobal('postMessage', (report: MatchReport) => reports.push(report));
+  vi.stubGlobal('postMessage', (event: EmulatorEvent) => {
+    if (event.type === 'report') reports.push(event.report);
+    else pauses.push(event.isPaused);
+  });
   vi.stubGlobal('requestAnimationFrame', (next: FrameRequestCallback) => ((refresh = next), 1));
   vi.stubGlobal('cancelAnimationFrame', () => (refresh = null));
   vi.spyOn(performance, 'now').mockImplementation(() => now);
@@ -65,21 +77,45 @@ function runDisplay(refreshes: number): void {
   for (let i = 0; i < refreshes; i++) refresh?.((now += 1000 / 60));
 }
 
-test('runs a game only when told to', async () => {
+test('a game runs until it is paused, and so does the next one', async () => {
   expect(await load(buildPadRom())).toBeNull();
   runDisplay(10);
-  expect(pictures).toBe(0);
-  send({ type: 'run', isRunning: true });
+  expect(pictures).toBe(10);
+  send({ type: 'pause', isPaused: true });
+  runDisplay(10);
+  await load(buildPadRom());
   runDisplay(10);
   expect(pictures).toBe(10);
-  send({ type: 'run', isRunning: false });
+  send({ type: 'pause', isPaused: false });
   runDisplay(10);
-  expect(pictures).toBe(10);
+  expect(pictures).toBe(20);
+  expect(pauses).toEqual([true, false]);
+});
+
+test('goes on without the display while the page is hidden', async () => {
+  await load(buildPadRom());
+  try {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    send({ type: 'hidden', isHidden: true });
+    expect(refresh).toBeNull();
+    for (let i = 0; i < 100; i++) {
+      now += 16;
+      vi.advanceTimersByTime(16);
+    }
+    expect(Math.abs(runFrame.mock.calls.length - 96)).toBeLessThanOrEqual(1);
+    send({ type: 'hidden', isHidden: false });
+    runFrame.mockClear();
+    vi.advanceTimersByTime(100);
+    expect(runFrame).not.toHaveBeenCalled();
+    runDisplay(10);
+    expect(Math.abs(runFrame.mock.calls.length - 10)).toBeLessThanOrEqual(1);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test('the game gets the buttons', async () => {
   await load(buildPadRom());
-  send({ type: 'run', isRunning: true });
   send({ type: 'pad', pad: Button.A });
   runDisplay(1);
   send({ type: 'pad', pad: 0 });
@@ -89,20 +125,15 @@ test('the game gets the buttons', async () => {
 
 test('a file that is not a game is refused, and the old game goes on', async () => {
   await load(buildPadRom());
-  send({ type: 'run', isRunning: true });
   expect(await load(new Uint8Array(100))).toMatch(/./);
   runDisplay(5);
   expect(pictures).toBe(5);
 });
 
-test('a new game replaces the old one and waits for its start', async () => {
-  await load(buildPadRom());
-  send({ type: 'run', isRunning: true });
-  runDisplay(3);
+test('a new game replaces the old one', async () => {
   await load(buildPadRom());
   runDisplay(3);
-  expect(pictures).toBe(3);
-  send({ type: 'run', isRunning: true });
+  await load(buildPadRom());
   runDisplay(3);
   expect(new Set(runFrame.mock.contexts).size).toBe(2);
   expect(pictures).toBe(6);
@@ -114,7 +145,6 @@ test('samples go to the sound card only while it can play them, and at the rate 
   card.onmessage = ({ data }) => received.push(data.length);
   await load(buildPadRom());
   send({ type: 'sound', port: port2 });
-  send({ type: 'run', isRunning: true });
   runDisplay(5);
   send({ type: 'audible', isAudible: true });
   runDisplay(10);
@@ -172,7 +202,6 @@ function connect(): { fast: FakeChannel; reliable: FakeChannel } {
 /** The host with a game that has been running for a while, and a guest with the same one. */
 async function startMatch() {
   await load(buildPadRom());
-  send({ type: 'run', isRunning: true });
   send({ type: 'join', isHost: true });
   // The hash of the game takes a moment. Then the host goes on alone.
   await vi.waitFor(() => {
@@ -247,10 +276,25 @@ test('nothing is lost when the first message comes before the news that the chan
   expect(reliable.sent.filter((message) => decodeMatch(message)?.type === 'hello')).toHaveLength(1);
 });
 
-test('the other player hears about a pause', async () => {
+test('the pause is shared: the other player can end ours, and we stop at theirs', async () => {
   const { reliable } = await startMatch();
-  send({ type: 'run', isRunning: false });
-  expect(reliable.last('pause')).toMatchObject({ isPaused: true });
-  send({ type: 'run', isRunning: true });
-  expect(reliable.last('pause')).toMatchObject({ isPaused: false });
+  send({ type: 'pause', isPaused: true });
+  expect(reliable.last('pause')).toEqual({ type: 'pause', isPaused: true, change: 1 });
+  expect(reports.at(-1)!.status).toBe('paused');
+  runFrame.mockClear();
+  runDisplay(3);
+  expect(runFrame).not.toHaveBeenCalled();
+  reliable.receive(encodePause({ isPaused: false, change: 2 }));
+  runDisplay(3);
+  expect(runFrame).toHaveBeenCalled();
+  reliable.receive(encodePause({ isPaused: true, change: 3 }));
+  expect(refresh).toBeNull();
+  expect(pauses).toEqual([true, false, true]);
+
+  // Whoever leaves takes the pause along.
+  send({ type: 'leave' });
+  expect(refresh).toBeNull();
+  send({ type: 'pause', isPaused: false });
+  runDisplay(1);
+  expect(pauses.at(-1)).toBe(false);
 });

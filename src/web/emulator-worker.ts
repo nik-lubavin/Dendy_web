@@ -2,7 +2,7 @@ import { Nes } from '../core/nes.ts';
 import { RomFormatError } from '../core/rom.ts';
 import { Match } from '../netcode/match.ts';
 import { ChannelTransport } from './channel-transport.ts';
-import type { EmulatorCommand } from './emulator.ts';
+import type { EmulatorCommand, EmulatorEvent } from './emulator.ts';
 import { GameLoop } from './game-loop.ts';
 import { extractRom } from './rom-file.ts';
 import { FRAMES_TO_MIX, Screen } from './screen.ts';
@@ -23,7 +23,8 @@ const sound = new SoundFeed();
 let screen: Screen;
 let cartridge: Cartridge | null = null;
 let loop: GameLoop | null = null;
-let isRunning = false;
+let isPaused = false;
+let isHidden = false;
 let pad = 0;
 /** Only while we are in a room. */
 let match: Match | null = null;
@@ -36,11 +37,14 @@ globalThis.onmessage = ({ data: command }: MessageEvent<EmulatorCommand>) => {
     case 'load':
       void load(command.file, command.name).then((error) => command.reply.postMessage(error));
       break;
-    case 'run':
-      isRunning = command.isRunning;
-      if (isRunning) loop?.start();
-      else loop?.stop();
-      match?.setPaused(!isRunning);
+    case 'pause':
+      // In a match, the match decides, and tells us.
+      if (match) match.setPaused(command.isPaused);
+      else onPause(command.isPaused);
+      break;
+    case 'hidden':
+      isHidden = command.isHidden;
+      if (loop) loop.isHidden = isHidden;
       break;
     case 'pad':
       pad = command.pad;
@@ -63,7 +67,7 @@ globalThis.onmessage = ({ data: command }: MessageEvent<EmulatorCommand>) => {
   }
 };
 
-/** Replaces the game, but does not start the new one. Returns what is wrong with the file, or null. */
+/** Replaces the game. Returns what is wrong with the file, or null. */
 async function load(file: Uint8Array<ArrayBuffer>, name: string): Promise<string | null> {
   try {
     const rom = await extractRom(file);
@@ -71,12 +75,25 @@ async function load(file: Uint8Array<ArrayBuffer>, name: string): Promise<string
     loop?.stop();
     cartridge = { nes, rom, name };
     loop = new GameLoop(nes.framesPerSecond, (framesLeft) => runFrame(nes, framesLeft));
+    loop.isHidden = isHidden;
+    if (!isPaused) loop.start();
     await showCartridge();
     return null;
   } catch (error) {
     if (!(error instanceof RomFormatError)) console.error(error);
     return error instanceof Error ? error.message : String(error);
   }
+}
+
+function onPause(next: boolean): void {
+  isPaused = next;
+  if (isPaused) loop?.stop();
+  else loop?.start();
+  tell({ type: 'pause', isPaused });
+}
+
+function tell(event: EmulatorEvent): void {
+  globalThis.postMessage(event);
 }
 
 function runFrame(nes: Nes, framesLeft: number): void {
@@ -104,10 +121,11 @@ function join(isHost: boolean): void {
   match = new Match({
     isHost,
     version: __SHARED_CODE_VERSION__,
-    onReport: (report) => globalThis.postMessage(report),
+    isPaused,
+    onPause,
+    onReport: (report) => tell({ type: 'report', report }),
     onDesync: (frame) => console.warn(`The two consoles differ at frame ${frame}`),
   });
-  match.setPaused(!isRunning);
   showCartridge().catch((error: unknown) => console.error(error));
 }
 

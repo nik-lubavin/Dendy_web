@@ -28,7 +28,8 @@ export type MatchStatus =
   /** The other one has to. */
   | 'other-chooses'
   | 'different-game'
-  | 'other-paused'
+  /** By either of the two. */
+  | 'paused'
   | 'playing';
 
 export interface MatchReport {
@@ -44,6 +45,9 @@ export interface MatchOptions {
   version: number;
   /** Frames between a press and its effect. The host decides for both. */
   inputDelay?: number;
+  isPaused?: boolean;
+  /** Either of the two has set or ended the pause. */
+  onPause?: (isPaused: boolean) => void;
   onReport?: (report: MatchReport) => void;
   onDesync?: (frame: number) => void;
 }
@@ -53,6 +57,8 @@ export interface MatchOptions {
  * after a lost connection or a change of the game.
  *
  * The host can play alone until the other one is there; the match goes on from that point.
+ *
+ * There is one pause for both: either of them can set it, and either can end it.
  */
 export class Match {
   private readonly options: MatchOptions;
@@ -68,12 +74,15 @@ export class Match {
   private number = 0;
   /** Whether this game was played by two. Then nobody goes on alone. */
   private wasShared = false;
-  private isPaused = false;
-  private otherIsPaused = false;
+  private isPaused: boolean;
+  /** Tells which of two states is newer. See `PauseMessage`. */
+  private pauseChange: number;
   private lastReport: MatchReport = { status: 'alone', otherGame: null };
 
   constructor(options: MatchOptions) {
     this.options = options;
+    this.isPaused = options.isPaused ?? false;
+    this.pauseChange = this.isPaused ? 1 : 0;
   }
 
   /** The speed to play at: 1, or slightly less while we are ahead of the other player. */
@@ -83,6 +92,7 @@ export class Match {
 
   /** Runs one frame, if possible. See `Session.advance`. */
   advance(pad: number, { video }: { video: boolean }): boolean {
+    if (this.isPaused) return false;
     if (this.session) return this.session.advance(pad, { video });
     if (!this.nes || !this.options.isHost || this.wasShared) return false;
     this.nes.runFrame(pad, 0, { video, audio: true });
@@ -105,12 +115,11 @@ export class Match {
     this.transport = transport;
     this.session = null;
     this.other = null;
-    this.otherIsPaused = false;
     transport.onMessage = (bytes) => {
       if (transport === this.transport) this.receive(bytes);
     };
     this.sendHello();
-    transport.sendReliable(encodePause(this.isPaused));
+    this.sendPause();
     this.report();
   }
 
@@ -122,11 +131,23 @@ export class Match {
     this.report();
   }
 
-  /** Only lets the other player know. Whoever is paused should stop calling `advance`. */
+  /** For both players. */
   setPaused(isPaused: boolean): void {
     if (isPaused === this.isPaused) return;
+    this.applyPause(isPaused, this.pauseChange + 1);
+    this.sendPause();
+    this.report();
+  }
+
+  private applyPause(isPaused: boolean, change: number): void {
+    this.pauseChange = change;
+    if (isPaused === this.isPaused) return;
     this.isPaused = isPaused;
-    this.transport?.sendReliable(encodePause(isPaused));
+    this.options.onPause?.(isPaused);
+  }
+
+  private sendPause(): void {
+    this.transport?.sendReliable(encodePause({ isPaused: this.isPaused, change: this.pauseChange }));
   }
 
   private sendHello(): void {
@@ -145,9 +166,13 @@ export class Match {
       case 'start':
         if (!this.options.isHost) this.follow(message);
         break;
-      case 'pause':
-        this.otherIsPaused = message.isPaused;
+      case 'pause': {
+        const { isPaused, change } = message;
+        // If both have changed it at the same moment, the host is right.
+        const isNewer = change > this.pauseChange || (change === this.pauseChange && !this.options.isHost);
+        if (isNewer) this.applyPause(isPaused, change);
         break;
+      }
       case 'session':
         if (this.session && message.match === this.number) this.inbox?.onMessage(message.message);
         return;
@@ -202,7 +227,7 @@ export class Match {
     if (!other.game) return 'other-chooses';
     if (!this.canPlay) return 'different-game';
     if (!this.session) return 'starting';
-    return this.otherIsPaused ? 'other-paused' : 'playing';
+    return this.isPaused ? 'paused' : 'playing';
   }
 
   private report(): void {

@@ -1,18 +1,28 @@
 import type { MatchReport } from '../netcode/match.ts';
 
-/** From the page to the thread of the emulator. The other way go only the reports of the match. */
+/** From the page to the thread of the emulator. */
 export type EmulatorCommand =
   /** Always the first one. */
   | { type: 'start'; canvas: OffscreenCanvas }
   /** `reply` gets what is wrong with the file, or null. */
   | { type: 'load'; file: Uint8Array<ArrayBuffer>; name: string; reply: MessagePort }
-  | { type: 'run'; isRunning: boolean }
+  | { type: 'pause'; isPaused: boolean }
+  | { type: 'hidden'; isHidden: boolean }
   | { type: 'pad'; pad: number }
   | { type: 'sound'; port: MessagePort }
   | { type: 'audible'; isAudible: boolean }
   | { type: 'join'; isHost: boolean }
   | { type: 'connect'; fast: RTCDataChannel; reliable: RTCDataChannel }
   | { type: 'leave' };
+
+/** The other way. */
+export type EmulatorEvent = { type: 'report'; report: MatchReport } | { type: 'pause'; isPaused: boolean };
+
+export interface EmulatorListener {
+  onReport(report: MatchReport): void;
+  /** Also when the other player has set or ended the pause. */
+  onPause(isPaused: boolean): void;
+}
 
 /**
  * The console, on a thread of its own.
@@ -25,9 +35,12 @@ export class Emulator {
   private readonly brokenDown: Promise<never>;
 
   /** Takes over the canvas: from now on the page cannot draw on it. */
-  constructor(canvas: HTMLCanvasElement, onReport: (report: MatchReport) => void) {
+  constructor(canvas: HTMLCanvasElement, listener: EmulatorListener) {
     this.worker = new Worker(new URL('./emulator-worker.ts', import.meta.url), { type: 'module' });
-    this.worker.onmessage = ({ data }: MessageEvent<MatchReport>) => onReport(data);
+    this.worker.onmessage = ({ data: event }: MessageEvent<EmulatorEvent>) => {
+      if (event.type === 'report') listener.onReport(event.report);
+      else listener.onPause(event.isPaused);
+    };
     this.brokenDown = new Promise((_, reject) => {
       this.worker.addEventListener('error', (event) => {
         // Mistakes in the code come as an ErrorEvent, and Chrome logs them.
@@ -40,7 +53,7 @@ export class Emulator {
     this.send({ type: 'start', canvas: offscreen }, [offscreen]);
   }
 
-  /** Puts in a new game, stopped at the beginning. Fails if the file is not a game we can run. */
+  /** Puts in a new game and starts it, unless there is a pause. Fails if the file is not a game we can run. */
   async load(file: Uint8Array<ArrayBuffer>, name: string): Promise<void> {
     const { port1, port2 } = new MessageChannel();
     const reply = new Promise<string | null>((resolve) => {
@@ -52,8 +65,14 @@ export class Emulator {
     if (error !== null) throw new Error(error);
   }
 
-  run(isRunning: boolean): void {
-    this.send({ type: 'run', isRunning });
+  /** In a match, for both players. `onPause` tells when it has happened. */
+  setPaused(isPaused: boolean): void {
+    this.send({ type: 'pause', isPaused });
+  }
+
+  /** The game can go on while nobody sees the page. */
+  setHidden(isHidden: boolean): void {
+    this.send({ type: 'hidden', isHidden });
   }
 
   setPad(pad: number): void {

@@ -313,10 +313,10 @@ test('tells when the friend has left in the middle of a match', () => {
   const describe = (room: RoomStatus, isPresent: boolean, status: MatchStatus) =>
     describeRoom(room, isPresent, { status, otherGame: null }, true);
   expect(describe('alone', false, 'alone')).toBe('');
-  for (const status of ['lost', 'playing', 'other-paused'] as const) {
+  for (const status of ['lost', 'playing', 'paused'] as const) {
     expect(describe('alone', false, status)).toMatch('Друг вышел');
   }
   // The connection has not noticed yet.
-  expect(describe('connected', false, 'other-paused')).toMatch('Друг вышел');
-  expect(describe('connected', true, 'other-paused')).toMatch('на паузу');
+  expect(describe('connected', false, 'paused')).toMatch('Друг вышел');
+  expect(describe('connected', true, 'paused')).toMatch('Пауза');
 });

@@ -48,6 +48,14 @@ main {
   text-align: center;
 }
 
+.when-paused {
+  padding: 8px 20px;
+  border-radius: 6px;
+  background: rgb(0 0 0 / 80%);
+  color: var(--text);
+  font-size: 1.25rem;
+}
+
 .dragging #screen {
   outline: 2px dashed var(--accent);
   outline-offset: 4px;
@@ -286,6 +294,7 @@ kbd {
 }
 
 body:not(.playing) :is(.when-playing, #pause),
+body:not(.playing.paused) .when-paused,
 .playing .when-idle {
   display: none;
 }

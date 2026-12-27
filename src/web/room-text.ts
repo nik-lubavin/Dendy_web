@@ -52,8 +52,8 @@ export function describeRoom(
       return 'Друг на связи. Ждём, пока он выберет такой же файл…';
     case 'different-game':
       return `Файлы игры отличаются. У друга «${otherGame}», нужен точно такой же`;
-    case 'other-paused':
-      return 'Друг поставил игру на паузу';
+    case 'paused':
+      return 'Пауза. Продолжить может любой из вас';
     case 'playing':
       return isHost ? 'Играете вдвоём, вы первый игрок' : 'Играете вдвоём, вы второй игрок';
   }

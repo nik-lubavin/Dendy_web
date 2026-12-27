@@ -25,9 +25,12 @@ export interface StartMessage {
   state: Uint8Array;
 }
 
+/** Sent on connecting and with every change. The pause is shared, so both have to come to the same state. */
 export interface PauseMessage {
   type: 'pause';
   isPaused: boolean;
+  /** How many times the state has changed. The higher number is the newer state. */
+  change: number;
 }
 
 /** Wraps what the two sessions say to each other. */
@@ -47,6 +50,7 @@ const SESSION = 4;
 export const HASH_LENGTH = 32;
 const HELLO_HEADER = 5;
 const START_HEADER = 3 + HASH_LENGTH;
+const PAUSE_LENGTH = 6;
 const SESSION_HEADER = 2;
 /** In bytes. */
 const MAX_NAME = 200;
@@ -71,8 +75,11 @@ export function encodeStart({ match, inputDelay, hash, state }: Omit<StartMessag
   return bytes;
 }
 
-export function encodePause(isPaused: boolean): Uint8Array {
-  return Uint8Array.of(PAUSE, isPaused ? 1 : 0);
+export function encodePause({ isPaused, change }: Omit<PauseMessage, 'type'>): Uint8Array {
+  const bytes = new Uint8Array(PAUSE_LENGTH);
+  bytes.set([PAUSE, isPaused ? 1 : 0]);
+  new DataView(bytes.buffer).setUint32(2, change);
+  return bytes;
 }
 
 export function encodeSession(match: number, message: Uint8Array): Uint8Array {
@@ -105,7 +112,12 @@ export function decodeMatch(bytes: Uint8Array): MatchMessage | null {
         state: bytes.slice(START_HEADER),
       };
     case PAUSE:
-      return bytes.length === 2 ? { type: 'pause', isPaused: bytes[1] !== 0 } : null;
+      if (bytes.length !== PAUSE_LENGTH) return null;
+      return {
+        type: 'pause',
+        isPaused: bytes[1] !== 0,
+        change: new DataView(bytes.buffer, bytes.byteOffset).getUint32(2),
+      };
     case SESSION:
       if (bytes.length <= SESSION_HEADER) return null;
       return { type: 'session', match: bytes[1], message: bytes.subarray(SESSION_HEADER) };

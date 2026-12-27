@@ -29,12 +29,16 @@ const roomStatus = find('room-status');
 const message = find('message');
 const title = find('title');
 
-const emulator = new Emulator(find<HTMLCanvasElement>('screen'), onReport);
+const emulator = new Emulator(find<HTMLCanvasElement>('screen'), { onReport, onPause });
 const sound = new Sound(emulator);
 let hasGame = false;
-let pausedByUser = false;
+/** What the emulator says. With a friend, the pause is the same for both. */
+let isPaused = false;
+/** The pause is there only because nobody could see the game. */
+let isPausedUnseen = false;
+let isLeaving = false;
 let isMuted = false;
-new Keyboard(window, isRunning, (pad) => emulator.setPad(pad));
+new Keyboard(window, () => hasGame && !isPaused, (pad) => emulator.setPad(pad));
 
 /** Returns whether it is a game we can run. */
 async function open(file: File): Promise<boolean> {
@@ -44,7 +48,9 @@ async function open(file: File): Promise<boolean> {
     const name = file.name.replace(/\.(nes|zip)$/i, '');
     await emulator.load(new Uint8Array(await file.arrayBuffer()), name);
     title.textContent = name;
-    play();
+    hasGame = true;
+    document.body.classList.add('playing');
+    onVisibility();
     return true;
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
@@ -56,6 +62,7 @@ async function open(file: File): Promise<boolean> {
 /** Opens a file from the player and keeps it for the next visit. */
 async function choose(file: File): Promise<void> {
   if (!(await open(file))) return;
+  if (!other.isPresent) emulator.setPaused(false);
   // If it does not work, the player will have to choose again next time, as they just did.
   await rememberGame(file).catch((error: unknown) => console.error(error));
 }
@@ -74,21 +81,28 @@ function startSound(): void {
   });
 }
 
-function play(): void {
-  hasGame = true;
-  pausedByUser = false;
-  document.body.classList.add('playing');
-  update();
+function onPause(next: boolean): void {
+  isPaused = next;
+  if (!isPaused) isPausedUnseen = false;
+  pauseButton.textContent = isPaused ? 'Продолжить' : 'Пауза';
+  document.body.classList.toggle('paused', isPaused);
 }
 
-function isRunning(): boolean {
-  // Browsers throttle hidden tabs, so stop cleanly instead.
-  return hasGame && !pausedByUser && !document.hidden;
-}
-
-function update(): void {
-  emulator.run(isRunning());
-  pauseButton.textContent = pausedByUser ? 'Продолжить' : 'Пауза';
+/** Pauses the game while the page is hidden. The friend can still end the pause, and then it goes on unseen. */
+function onVisibility(): void {
+  // Before a page is gone, it is hidden. That is not a pause.
+  if (isLeaving) return;
+  emulator.setHidden(document.hidden);
+  // Until the match, a guest has nothing to pause.
+  const isRunning = hasGame && !isPaused && (!room || isHost || report.status === 'playing');
+  if (document.hidden && isRunning) {
+    isPausedUnseen = true;
+    emulator.setPaused(true);
+  } else if (!document.hidden && isPausedUnseen) {
+    isPausedUnseen = false;
+    // With a friend it goes on when one of the two says so, or somebody would be caught unprepared.
+    if (!other.isPresent) emulator.setPaused(false);
+  }
 }
 
 fileInput.addEventListener('change', () => {
@@ -100,8 +114,7 @@ fileInput.addEventListener('change', () => {
 });
 
 pauseButton.addEventListener('click', () => {
-  pausedByUser = !pausedByUser;
-  update();
+  emulator.setPaused(!isPaused);
 });
 
 function updateVolume(): void {
@@ -123,7 +136,7 @@ volumeInput.addEventListener('input', () => {
 
 updateVolume();
 
-document.addEventListener('visibilitychange', update);
+document.addEventListener('visibilitychange', onVisibility);
 
 document.addEventListener('dragover', (event) => {
   event.preventDefault();
@@ -201,8 +214,11 @@ function enterRoom(code: string, wish: Role): void {
 }
 
 function onReport(next: MatchReport): void {
+  const hasStarted = next.status === 'playing' && report.status !== 'playing' && report.status !== 'paused';
   report = next;
   showRoom();
+  // The link may have been opened in a tab that nobody has looked at yet.
+  if (hasStarted && document.hidden) onVisibility();
 }
 
 function showRoom(): void {
@@ -254,6 +270,18 @@ leaveButton.addEventListener('click', () => {
   emulator.leave();
   history.replaceState(null, '', location.pathname);
   showRoom();
+});
+
+// The friend should know at once, not when the connection times out.
+addEventListener('pagehide', () => {
+  isLeaving = true;
+  room?.leave();
+});
+// The browser has kept the page and shows it again.
+addEventListener('pageshow', ({ persisted }) => {
+  if (!persisted) return;
+  isLeaving = false;
+  if (room) location.reload();
 });
 
 // Another link was opened in this tab.
