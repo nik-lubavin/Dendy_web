@@ -7,6 +7,8 @@ export function createMapper(rom: Rom): Mapper {
       return new Nrom(rom);
     case 2:
       return new Uxrom(rom);
+    case 7:
+      return new Axrom(rom);
     default:
       throw new RomFormatError(`Mapper ${rom.mapper} is not supported yet`);
   }
@@ -18,6 +20,7 @@ const NAMETABLES: Record<Mirroring, readonly number[]> = {
   vertical: [0x000, 0x400, 0x000, 0x400],
   'four-screen': [0x000, 0x400, 0x800, 0xc00],
 };
+const NAMETABLE_SIZE = 0x400;
 
 /** A cartridge board: decides which memory the CPU and the PPU see at each address. */
 export abstract class Mapper {
@@ -93,5 +96,22 @@ class Uxrom extends Mapper {
     // Without address decoding the ROM drives the bus too, and zero bits win.
     const bank = this.hasBusConflicts ? value & this.cpuRead(addr, 0) : value;
     this.mapPrg(0, 2, bank * 0x4000);
+  }
+}
+
+/** Mapper 7: switches all 32 KiB at $8000 at once, and picks the one nametable that fills all four screens. */
+class Axrom extends Mapper {
+  private readonly hasBusConflicts: boolean;
+
+  constructor(rom: Rom) {
+    super(rom);
+    this.hasBusConflicts = rom.submapper === 2;
+    this.nametables.fill(0);
+  }
+
+  protected writeRegister(addr: number, value: number): void {
+    const bits = this.hasBusConflicts ? value & this.cpuRead(addr, 0) : value;
+    this.mapPrg(0, 4, (bits & 0x07) * 0x8000);
+    this.nametables.fill(bits & 0x10 ? NAMETABLE_SIZE : 0);
   }
 }

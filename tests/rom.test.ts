@@ -1,6 +1,6 @@
 import { deflateRawSync } from 'node:zlib';
 import { describe, expect, test } from 'vitest';
-import { createMapper } from '../src/core/mapper.ts';
+import { createMapper, type Mapper } from '../src/core/mapper.ts';
 import { parseRom } from '../src/core/rom.ts';
 import { extractRom } from '../src/web/rom-file.ts';
 import { buildRom } from './helpers/rom-builder.ts';
@@ -61,6 +61,53 @@ describe('UxROM', () => {
     withConflicts.cpuWrite(0xc001, 6);
     expect(without.cpuRead(0x8000, 0)).toBe(6);
     expect(withConflicts.cpuRead(0x8000, 0)).toBe(6 & 3);
+  });
+});
+
+describe('AxROM', () => {
+  function create(submapper: number, prgBanks = 16) {
+    const file = buildRom({ mapper: 7, submapper, prgBanks, nes2: true });
+    // Each 32 KiB bank has its number in its first and last byte, and all bits set at $8001.
+    for (let bank = 0; bank < prgBanks / 2; bank++) {
+      const start = 16 + bank * 0x8000;
+      file[start] = file[start + 0x7fff] = bank;
+      file[start + 1] = 0xff;
+    }
+    return createMapper(parseRom(file));
+  }
+  const banks = (mapper: Mapper) => [mapper.cpuRead(0x8000, 0), mapper.cpuRead(0xffff, 0)];
+
+  test('switches all of $8000-$FFFF at once', () => {
+    const mapper = create(2);
+    expect(banks(mapper)).toEqual([0, 0]);
+    mapper.cpuWrite(0x8001, 5);
+    expect(banks(mapper)).toEqual([5, 5]);
+  });
+
+  test('repeats a smaller ROM', () => {
+    const mapper = create(2, 8);
+    mapper.cpuWrite(0x8001, 6);
+    expect(banks(mapper)).toEqual([2, 2]);
+  });
+
+  test('shows one nametable on all four screens, whatever the header says', () => {
+    const mapper = create(2);
+    expect([...mapper.nametables]).toEqual([0, 0, 0, 0]);
+    mapper.cpuWrite(0x8001, 0x13);
+    expect([...mapper.nametables]).toEqual([0x400, 0x400, 0x400, 0x400]);
+    expect(banks(mapper)).toEqual([3, 3]);
+    mapper.cpuWrite(0x8001, 0x03);
+    expect([...mapper.nametables]).toEqual([0, 0, 0, 0]);
+  });
+
+  test('has bus conflicts only in submapper 2', () => {
+    const [without, withConflicts] = [create(1), create(2)];
+    for (const mapper of [without, withConflicts]) {
+      mapper.cpuWrite(0x8001, 3);
+      mapper.cpuWrite(0x8000, 6);
+    }
+    expect(banks(without)).toEqual([6, 6]);
+    expect(banks(withConflicts)).toEqual([6 & 3, 6 & 3]);
   });
 });
 
